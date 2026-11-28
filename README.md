@@ -76,6 +76,7 @@ api/
   cmd/migrate        up / down for api/migrations
   cmd/createuser     create an admin, management or superadmin user
   cmd/bootstrap      first-run setup of a partner: the superadmin and its initial settings
+web/                 customer storefront: React, Vite, TypeScript (see "The storefront")
 scripts/provision.sh   set up one standalone partner deployment on a server
 scripts/upgrade.sh     move a provisioned partner to a new version, with a backup and a rollback
 scripts/backup.sh      dump a partner's database and keep the newest backups
@@ -179,6 +180,32 @@ The `provision` CI job exercises all of this on real Docker: repeated backups wi
 
 `000001_init` is frozen: a test checks its checksum. Every schema change goes into a new numbered migration (`000002` onwards), and a test migrates all the way up and down twice.
 
+## The storefront
+
+`web/` is a static single-page app for customers: browse and filter cars, pick dates, book, pay through Midtrans,
+and manage bookings and the account. The back office and the superadmin screens are not built yet. The look is written
+down in `DESIGN.md` (Modern Minimal) and every value in the CSS comes from it.
+
+```bash
+cd web
+npm ci
+npm run dev        # http://localhost:5173, proxies /api to http://localhost:8080
+npm test           # Vitest + Testing Library against a stubbed fetch
+npm run build      # type-check, then a static bundle in web/dist
+npm run api:types  # regenerate src/api/schema.d.ts from api/docs/openapi.yaml
+```
+
+- **One build per partner, no secrets in it.** `VITE_BRAND_NAME` sets the name in the header and page titles (default
+  "Car rental"). Serve `web/dist` from the same origin as the API (a reverse proxy sending `/api` to the API), so no CORS
+  setup is needed.
+- **Types come from the contract.** `src/api/schema.d.ts` is generated from `openapi.yaml`; CI regenerates it and fails
+  when the committed file differs, so the client cannot drift from the API.
+- **Sessions.** The access token stays in memory. The single-use refresh token is kept in `localStorage` so a reload
+  keeps the customer signed in; the cost is that a script injected into the page could read it. Serve the app with a strict
+  `Content-Security-Policy` (`default-src 'self'`) and no third-party scripts. A refresh that fails with 429, a server
+  error or no network keeps the session; only a rejected token ends it.
+- Bookings need a verified email, so the booking panel and the account page say so and can resend the link.
+
 ## Tests
 
 ```bash
@@ -210,4 +237,4 @@ Supabase servers. Notable properties:
 - **Rate limiting is in memory** and per instance; behind several instances use a shared store.
 - **Utilisation reports scan per day,** which is fine for dozens of cars; a large fleet needs an index or summary table.
 - **Docker and CI files are untested here.** The Dockerfile, `docker-compose.yml` and the GitHub Actions workflow (which also runs `-race` and `govulncheck`) were written and YAML-checked but never run on this machine.
-- Frontends (storefront, back office, dashboard) are not built.
+- The back office and superadmin frontends are not built; only the customer storefront exists in `web/`. It has no end-to-end browser test: the component and page tests run against a stubbed API.
