@@ -24,6 +24,7 @@ type Service struct {
 	secret     string
 	accessTTL  time.Duration
 	refreshTTL time.Duration
+	hashCost   int
 }
 
 type TokenPair struct {
@@ -58,7 +59,7 @@ func NewService(repo *Repository, secret string, accessTTL, refreshTTL time.Dura
 }
 
 func (s *Service) Register(ctx context.Context, input RegisterInput) (User, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), s.passwordCost())
 	if err != nil {
 		return User{}, err
 	}
@@ -183,7 +184,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, input Change
 	if input.NewPassword == input.CurrentPassword {
 		return platform.InvalidRequest(gin.H{"new_password": "must differ from the current password"})
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(input.NewPassword), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(input.NewPassword), s.passwordCost())
 	if err != nil {
 		return err
 	}
@@ -203,7 +204,7 @@ func (s *Service) CreateStaff(ctx context.Context, email, password, fullName, ro
 	if strings.TrimSpace(fullName) == "" {
 		return User{}, errors.New("name is required")
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.passwordCost())
 	if err != nil {
 		return User{}, err
 	}
@@ -239,7 +240,7 @@ func (s *Service) ForgotPassword(ctx context.Context, email string) error {
 }
 
 func (s *Service) ResetPassword(ctx context.Context, token, newPassword string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.passwordCost())
 	if err != nil {
 		return err
 	}
@@ -301,4 +302,16 @@ func (s *Service) deliver(user User, subject, text string) {
 		return
 	}
 	mailer.Dispatch(s.mailer, mailer.Message{To: user.Email, Subject: subject, Text: text})
+}
+
+func (s *Service) WithHashCost(cost int) *Service {
+	s.hashCost = cost
+	return s
+}
+
+func (s *Service) passwordCost() int {
+	if s.hashCost == 0 {
+		return bcrypt.DefaultCost
+	}
+	return s.hashCost
 }

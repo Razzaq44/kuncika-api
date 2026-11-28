@@ -3,12 +3,16 @@ package app_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"go-rent/api/internal/auth"
+	"go-rent/api/internal/platform"
 )
 
 func TestUpdateProfile(t *testing.T) {
@@ -241,5 +245,39 @@ func TestCreateUserCommand(t *testing.T) {
 		_, code = run(databaseEnv, "-email", "gen@example.com", "-name", "Dup", "-role", "admin")
 		eq(t, code, 1, "duplicate email")
 		eq(t, scalar[int](t, "SELECT count(*) FROM users"), 3, "only the three valid users exist")
+	})
+}
+
+func TestPasswordHashCost(t *testing.T) {
+	reset(t)
+	storedCost := func(email string) int {
+		hash := scalar[string](t, "SELECT password_hash FROM users WHERE email = $1", email)
+		cost, err := bcrypt.Cost([]byte(hash))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cost
+	}
+	register := func(router http.Handler, email string) {
+		recorder, _ := send(router, "POST", "/auth/register", "", "10.0.0.1:1000", nil,
+			map[string]any{"email": email, "password": testPass, "full_name": "Cost"})
+		eq(t, recorder.Code, 201, "register status")
+	}
+
+	t.Run("without configuration the bcrypt default is used", func(t *testing.T) {
+		register(routerWith(func(config *platform.Config) { config.BcryptCost = 0 }), "default@example.com")
+		eq(t, storedCost("default@example.com"), bcrypt.DefaultCost, "cost")
+	})
+	t.Run("a configured cost is used", func(t *testing.T) {
+		register(routerWith(func(config *platform.Config) { config.BcryptCost = 6 }), "six@example.com")
+		eq(t, storedCost("six@example.com"), 6, "cost")
+	})
+	t.Run("the test configuration uses the cheap cost", func(t *testing.T) {
+		newUser(t, "cheap@example.com", "customer")
+		eq(t, storedCost("cheap@example.com"), bcrypt.MinCost, "cost")
+	})
+	t.Run("a hash of any cost still verifies", func(t *testing.T) {
+		expectStatus(t, call(t, "POST", "/auth/login", "", map[string]any{"email": "default@example.com", "password": testPass}), 200)
+		expectStatus(t, call(t, "POST", "/auth/login", "", map[string]any{"email": "six@example.com", "password": testPass}), 200)
 	})
 }

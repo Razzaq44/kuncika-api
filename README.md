@@ -143,6 +143,7 @@ Supabase servers. Notable properties:
 
 ## Known limits
 
+- The suite sets `Config.BcryptCost` to the cheapest cost, because hashing a password for every test user was about half of the run time (from about 142 s to 75 s). Production never sets it and always uses bcrypt's default; a test pins that.
 - **Email is only tested against a fake SMTP server,** not a real provider. Mail is fire-and-forget: there is no retry queue, so an email lost to an SMTP outage is not resent (the user can ask again).
 - **Refunds are recorded, not paid.** The refund amount and rule are applied in the database; the money is returned
   manually and recorded with `POST /admin/bookings/{id}/refund`.

@@ -20,6 +20,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 
 	"go-rent/api/internal/app"
 	"go-rent/api/internal/platform"
@@ -355,6 +356,7 @@ func bookConfirmed(t *testing.T, token string, carID int64, rentalType string, s
 func baseConfig() platform.Config {
 	return platform.Config{
 		JWTSecret:            testSecret,
+		BcryptCost:           bcrypt.MinCost,
 		AccessTTL:            15 * time.Minute,
 		RefreshTTL:           7 * 24 * time.Hour,
 		MidtransServerKey:    testServerKey,

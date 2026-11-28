@@ -15,6 +15,7 @@ type Config struct {
 	JWTSecret   string
 	AccessTTL   time.Duration
 	RefreshTTL  time.Duration
+	BcryptCost  int
 
 	MidtransServerKey    string
 	MidtransSignatureKey string

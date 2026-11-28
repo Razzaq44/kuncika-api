@@ -63,7 +63,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	accountLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitAuthPerMinute, time.Minute), platform.KeyByUser)
 	writeLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitWritePerMinute, time.Minute), platform.KeyByUser)
 
-	authService := auth.NewService(authRepository, config.JWTSecret, config.AccessTTL, config.RefreshTTL).WithMailer(sender, config.AppURL)
+	authService := auth.NewService(authRepository, config.JWTSecret, config.AccessTTL, config.RefreshTTL).WithMailer(sender, config.AppURL).WithHashCost(config.BcryptCost)
 	loginFailures := platform.NewFailureLimiter(config.LoginFailuresAllowed, loginLockoutWindow)
 	auth.NewHandler(authService, loginFailures).RegisterRoutes(public, authed, authLimit, accountLimit)
 	car.NewHandler(car.NewService(car.NewRepository(pool))).RegisterRoutes(public)
