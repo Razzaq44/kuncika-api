@@ -1,3 +1,5 @@
+'use client'
+
 import { useId, type HTMLInputTypeAttribute } from 'react'
 
 type Props = {

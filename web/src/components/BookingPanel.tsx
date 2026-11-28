@@ -1,5 +1,7 @@
+'use client'
+
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from '~nav'
 import { asApiError } from '../api/errors'
 import { createBooking, resendVerification, type CarDetail, type Schemas } from '../api/queries'
 import { useAuth } from '../auth/AuthContext'

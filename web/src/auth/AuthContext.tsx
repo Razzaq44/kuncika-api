@@ -1,3 +1,5 @@
+'use client'
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { refreshSession } from '../api/client'
 import * as queries from '../api/queries'
@@ -15,13 +17,16 @@ type AuthValue = {
 const AuthContext = createContext<AuthValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const session = useSyncExternalStore(subscribe, getSession)
-  const [restoring, setRestoring] = useState(() => session.accessToken === null && getRefreshToken() !== null)
+  const session = useSyncExternalStore(subscribe, getSession, getSession)
+  const [restoring, setRestoring] = useState(true)
 
   useEffect(() => {
-    if (!restoring) return
+    if (getSession().accessToken !== null || getRefreshToken() === null) {
+      setRestoring(false)
+      return
+    }
     void refreshSession().finally(() => setRestoring(false))
-  }, [restoring])
+  }, [])
 
   const login = useCallback(async (email: string, password: string) => {
     const pair = await queries.login(email, password)

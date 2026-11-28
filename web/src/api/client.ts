@@ -68,7 +68,8 @@ const middleware: Middleware = {
   },
 }
 
-export const api = createClient<paths>({ baseUrl: `${globalThis.location.origin}${apiPath}`, fetch: (request) => globalThis.fetch(request) })
+const origin = typeof window === 'undefined' ? (process.env.API_URL ?? 'http://localhost:8080') : globalThis.location.origin
+export const api = createClient<paths>({ baseUrl: `${origin}${apiPath}`, fetch: (request) => globalThis.fetch(request) })
 api.use(middleware)
 
 type Result<T> = { data?: T; error?: unknown; response: Response }

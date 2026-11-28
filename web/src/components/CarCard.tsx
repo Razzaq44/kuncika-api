@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link } from '~nav'
 import type { CarSummary } from '../api/queries'
 import { formatDays } from '../lib/dates'
 import { formatRupiah } from '../lib/money'

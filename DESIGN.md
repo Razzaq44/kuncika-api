@@ -69,6 +69,7 @@ Semantic colors always come with words (C-02). The dark theme follows `prefers-c
 - Status labels are words first (`Held`, `Confirmed`, `Cancelled`) and use a semantic color only where the state differs from the others [M-03, C-02].
 - Native `<dialog>` for confirmation (cancel booking) so focus handling and Escape come from the platform [A-01, STD].
 - Native date inputs for the rental dates: the platform picker is keyboard accessible and localised; the API takes plain `YYYY-MM-DD` [A-05, CONV].
+- The storefront is Next.js with server rendering for the two public, indexable screens (catalog and car), because renters find a partner through search and a client-only page gives crawlers and link previews an empty document. Back-office screens will stay client-only: they are behind a login and need no index [CONV, owner decision 2026-11-29].
 - The dialog scrim is `rgb(0 0 0 / 0.5)` in both themes: it only has to separate the page from the dialog, and the text on the dialog sits on `surface`, so it does not enter any contrast pair [M-01, CONV].
 - After a route change, focus moves to the page's `h1` and the title updates, so a keyboard or screen-reader user starts at the new page instead of at the old link [A-01, STD].
 - Native radio buttons keep the browser's round shape (the audit reports `50%`); they are platform controls, not a design token [A-01, CONV].

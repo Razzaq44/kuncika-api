@@ -1,9 +1,22 @@
-import { useEffect, useRef } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useAuth } from '../auth/AuthContext'
-import { brandName } from '../lib/brand'
+'use client'
 
-export function Layout() {
+import { useEffect, useRef, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from '~nav'
+import { useAuth } from '../auth/AuthContext'
+import { useBrand } from '../lib/BrandContext'
+
+function NavItem({ to, end, children }: { to: string; end?: boolean; children: ReactNode }) {
+  const { pathname } = useLocation()
+  const active = end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`)
+  return (
+    <Link to={to} className={active ? 'active' : undefined} aria-current={active ? 'page' : undefined}>
+      {children}
+    </Link>
+  )
+}
+
+export function Layout({ children }: { children: ReactNode }) {
+  const brandName = useBrand()
   const { user, restoring, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -32,13 +45,13 @@ export function Layout() {
             {brandName}
           </Link>
           <nav className="nav" aria-label="Main">
-            <NavLink to="/" end>
+            <NavItem to="/" end>
               Cars
-            </NavLink>
+            </NavItem>
             {user && (
               <>
-                <NavLink to="/bookings">My bookings</NavLink>
-                <NavLink to="/account">Account</NavLink>
+                <NavItem to="/bookings">My bookings</NavItem>
+                <NavItem to="/account">Account</NavItem>
                 <button
                   type="button"
                   onClick={async () => {
@@ -52,15 +65,15 @@ export function Layout() {
             )}
             {!user && !restoring && (
               <>
-                <NavLink to="/login">Sign in</NavLink>
-                <NavLink to="/register">Create account</NavLink>
+                <NavItem to="/login">Sign in</NavItem>
+                <NavItem to="/register">Create account</NavItem>
               </>
             )}
           </nav>
         </div>
       </header>
       <main id="main" className="page">
-        <Outlet />
+        {children}
       </main>
       <footer className="footer">
         <p>Prices are in Indonesian rupiah. Times are in WIB (Western Indonesia Time).</p>
