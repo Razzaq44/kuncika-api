@@ -88,7 +88,7 @@ Requirements: Go, PostgreSQL 14 or newer with the `btree_gist` extension.
 cd api
 cp .env.example .env            # then fill DATABASE_URL and JWT_SECRET
 go run ./cmd/migrate up
-go run ./cmd/createuser -email admin@example.com -name "Admin" -role admin   # prints a generated password once
+go run ./cmd/createuser -email admin@example.com -name "Admin" -role admin   # prints a generated password once, or set STAFF_PASSWORD to choose it
 go run ./cmd/api
 ```
 
@@ -97,6 +97,7 @@ Configuration lives in `api/.env.example`. Notable settings:
 | Variable | Purpose |
 |---|---|
 | `MIDTRANS_SERVER_KEY`, `MIDTRANS_SIGNATURE_KEY` | Snap calls and webhook verification. Midtrans documents a separate signature secret since October 2026; it equals the server key for older merchants. Check both in the dashboard. |
+| `MIDTRANS_BASE_URL`, `MIDTRANS_API_URL` | Snap and Core API hosts. They default to the sandbox (`app.sandbox.midtrans.com`, `api.sandbox.midtrans.com`); set the production hosts to go live. |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_BUCKET` | Photo uploads. Without them uploads answer 503 and registering a photo URL still works. |
 | `CORS_ALLOWED_ORIGINS` | Exact browser origins allowed to call the API. Empty allows none. |
 | `TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Empty trusts none. |
