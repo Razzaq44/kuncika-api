@@ -30,7 +30,12 @@ var (
 	errProviderFailed          = platform.NewError(http.StatusBadGateway, "payment_provider_error", "The payment provider did not respond correctly")
 )
 
+type Notifier interface {
+	BookingConfirmed(ctx context.Context, bookingID int64)
+}
+
 type Service struct {
+	notifier     Notifier
 	repo         *Repository
 	snap         SnapClient
 	core         CoreClient
@@ -75,7 +80,11 @@ func (s *Service) HandleNotification(ctx context.Context, raw []byte) error {
 			target = ""
 		}
 	}
-	return s.repo.Apply(ctx, notification, raw, target)
+	confirmedID, err := s.repo.Apply(ctx, notification, raw, target)
+	if err == nil && confirmedID != 0 && s.notifier != nil {
+		s.notifier.BookingConfirmed(ctx, confirmedID)
+	}
+	return err
 }
 
 func (s *Service) CancelPending(ctx context.Context, bookingID int64) {
@@ -195,4 +204,9 @@ func orderID(bookingCode string, attempt int) string {
 func computeSignature(notification Notification, key string) string {
 	sum := sha512.Sum512([]byte(notification.OrderID + notification.StatusCode + notification.GrossAmount + key))
 	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) WithNotifier(notifier Notifier) *Service {
+	s.notifier = notifier
+	return s
 }

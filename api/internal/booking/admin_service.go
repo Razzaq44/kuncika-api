@@ -114,6 +114,7 @@ func (s *Service) AdminCancel(ctx context.Context, publicID string, adminID int6
 		AdminCancelParams{Reason: blankToNil(input.Reason), RefundAmount: input.RefundAmount}, todayWIB())
 	if err == nil {
 		s.releasePayments(ctx, result.ID)
+		s.notifyCancelled(ctx, result)
 	}
 	return result, mapAdminError(err)
 }

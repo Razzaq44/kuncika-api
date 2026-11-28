@@ -12,6 +12,7 @@ import (
 	"go-rent/api/internal/car"
 	"go-rent/api/internal/fleet"
 	"go-rent/api/internal/mailer"
+	"go-rent/api/internal/notify"
 	"go-rent/api/internal/payment"
 	"go-rent/api/internal/platform"
 	"go-rent/api/internal/report"
@@ -65,11 +66,12 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	loginFailures := platform.NewFailureLimiter(config.LoginFailuresAllowed, loginLockoutWindow)
 	auth.NewHandler(authService, loginFailures).RegisterRoutes(public, authed, authLimit, accountLimit)
 	car.NewHandler(car.NewService(car.NewRepository(pool))).RegisterRoutes(public)
+	notifier := notify.New(pool, sender)
 	midtrans := payment.NewMidtransClient(config.MidtransBaseURL, config.MidtransAPIURL, config.MidtransServerKey)
-	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey)
+	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey).WithNotifier(notifier)
 	payment.NewHandler(paymentService).RegisterRoutes(public, authed, writeLimit)
 
-	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService))
+	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService).WithNotifier(notifier))
 	bookingHandler.RegisterRoutes(authed, writeLimit)
 	bookingHandler.RegisterAdminRoutes(authed)
 

@@ -52,7 +52,7 @@ routes, wrong methods and panics answer in the same JSON error format. Every res
 headers (`nosniff`, CSP for `/api/`, HSTS over HTTPS). The access log has one line per request and never contains query
 strings or bodies, so search terms and emails do not end up in logs.
 
-**Email.** `internal/mailer` is a small `Sender` interface with an SMTP implementation (STARTTLS when the server offers it, optional login, timeouts, header-injection checks). Emails are sent in the background so a slow mail server never slows a request, and a mail failure never fails the request that caused it. Password reset and email verification use random single-use tokens that are stored hashed (reset links last 1 hour, verification links 24 hours, at most one email per minute per account). `POST /auth/forgot-password` answers the same way for unknown addresses, and a successful reset signs every session out. Verification is recorded and shown in `/me` (`email_verified`) and is required to create a booking (`403 email_not_verified`); everything else works unverified. Other notifications (booking confirmed, refund recorded) can reuse the same `Sender`.
+**Email.** `internal/mailer` is a small `Sender` interface with an SMTP implementation (STARTTLS when the server offers it, optional login, timeouts, header-injection checks). Emails are sent in the background so a slow mail server never slows a request, and a mail failure never fails the request that caused it. Password reset and email verification use random single-use tokens that are stored hashed (reset links last 1 hour, verification links 24 hours, at most one email per minute per account). `POST /auth/forgot-password` answers the same way for unknown addresses, and a successful reset signs every session out. Verification is recorded and shown in `/me` (`email_verified`) and is required to create a booking (`403 email_not_verified`); everything else works unverified. `internal/notify` reuses the same `Sender` to email the customer when a payment confirms a booking (also when a late payment re-confirms an expired hold) and when a booking is cancelled by the customer or an admin, stating the refund if one was paid. Each event sends at most one email: replayed webhooks and rejected cancellations send nothing.
 
 **Safe retries.** `POST /bookings` accepts an `Idempotency-Key` header. Repeating a request with the same key returns the original booking (`Idempotent-Replayed: true`) instead of creating a second one, even when the retries run in parallel; reusing a key for a different request answers `422`. Keys are per customer and purged after 24 hours. Failed attempts are not remembered, so a retry after the conflict is gone works.
 
@@ -73,6 +73,7 @@ api/
   internal/
     app/             router, server lifecycle, integration tests
     platform/        config, errors, JWT, permissions, CORS, rate limiting
+    mailer/ notify/  SMTP sender; booking confirmation and cancellation emails
     auth/ car/ booking/ payment/ fleet/ report/     handler -> service -> repository
   migrations/        plain SQL, no ORM
 ```

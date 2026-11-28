@@ -132,10 +132,10 @@ func (r *Repository) Pay(ctx context.Context, bookingPublicID string, userID int
 	return result, tx.Commit(ctx)
 }
 
-func (r *Repository) Apply(ctx context.Context, notification Notification, raw []byte, target string) error {
+func (r *Repository) Apply(ctx context.Context, notification Notification, raw []byte, target string) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -145,23 +145,23 @@ func (r *Repository) Apply(ctx context.Context, notification Notification, raw [
 		 ON CONFLICT (order_id, transaction_status, status_code) DO NOTHING`,
 		notification.OrderID, notification.TransactionStatus, notification.StatusCode, string(raw))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if inserted.RowsAffected() == 0 {
-		return nil
+		return 0, nil
 	}
 
 	var bookingID int64
 	err = tx.QueryRow(ctx, `SELECT booking_id FROM payments WHERE order_id = $1`, notification.OrderID).Scan(&bookingID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("midtrans notification for unknown order %s ignored", notification.OrderID)
-		return tx.Commit(ctx)
+		return 0, tx.Commit(ctx)
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM bookings WHERE id = $1 FOR UPDATE`, bookingID); err != nil {
-		return err
+		return 0, err
 	}
 
 	var paymentID, gross int64
@@ -170,16 +170,16 @@ func (r *Repository) Apply(ctx context.Context, notification Notification, raw [
 		`SELECT id, gross_amount, status FROM payments WHERE order_id = $1 FOR UPDATE`,
 		notification.OrderID).Scan(&paymentID, &gross, &current)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	amount, ok := parseRupiah(notification.GrossAmount)
 	if !ok || amount != gross {
 		log.Printf("midtrans notification for %s ignored: gross_amount %q does not match %d", notification.OrderID, notification.GrossAmount, gross)
-		return tx.Commit(ctx)
+		return 0, tx.Commit(ctx)
 	}
 	if target == "" || current != "pending" {
-		return tx.Commit(ctx)
+		return 0, tx.Commit(ctx)
 	}
 
 	_, err = tx.Exec(ctx,
@@ -187,39 +187,44 @@ func (r *Repository) Apply(ctx context.Context, notification Notification, raw [
 		        paid_at = CASE WHEN $2::text = 'paid' THEN now() END
 		 WHERE id = $1`, paymentID, target, notification.PaymentType)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	var confirmedID int64
 	if target == "paid" {
-		if err := confirmBooking(ctx, tx, bookingID); err != nil {
-			return err
+		confirmed, err := confirmBooking(ctx, tx, bookingID)
+		if err != nil {
+			return 0, err
+		}
+		if confirmed {
+			confirmedID = bookingID
 		}
 	}
-	return tx.Commit(ctx)
+	return confirmedID, tx.Commit(ctx)
 }
 
-func confirmBooking(ctx context.Context, tx pgx.Tx, bookingID int64) error {
+func confirmBooking(ctx context.Context, tx pgx.Tx, bookingID int64) (bool, error) {
 	var status string
 	if err := tx.QueryRow(ctx, `SELECT status FROM bookings WHERE id = $1 FOR UPDATE`, bookingID).Scan(&status); err != nil {
-		return err
+		return false, err
 	}
 
 	switch status {
 	case "held":
 		if err := setConfirmed(ctx, tx, bookingID); err != nil {
-			return err
+			return false, err
 		}
-		return recordEvent(ctx, tx, bookingID, "held", "confirmed", "payment received")
+		return true, recordEvent(ctx, tx, bookingID, "held", "confirmed", "payment received")
 	case "expired":
 		reconfirmed, err := tryReconfirm(ctx, tx, bookingID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if reconfirmed {
-			return recordEvent(ctx, tx, bookingID, "expired", "confirmed", "payment received after the hold expired; the schedule was still free")
+			return true, recordEvent(ctx, tx, bookingID, "expired", "confirmed", "payment received after the hold expired; the schedule was still free")
 		}
-		return recordEvent(ctx, tx, bookingID, "expired", "expired", "payment received after the hold expired and the schedule was taken; manual refund needed")
+		return false, recordEvent(ctx, tx, bookingID, "expired", "expired", "payment received after the hold expired and the schedule was taken; manual refund needed")
 	default:
-		return recordEvent(ctx, tx, bookingID, status, status, "payment received on a booking with status "+status+"; needs review")
+		return false, recordEvent(ctx, tx, bookingID, status, status, "payment received on a booking with status "+status+"; needs review")
 	}
 }
 

@@ -38,9 +38,14 @@ type PaymentCanceller interface {
 	CancelPending(ctx context.Context, bookingID int64)
 }
 
+type Notifier interface {
+	BookingCancelled(ctx context.Context, bookingID int64, refund int64)
+}
+
 type Service struct {
 	repo      *Repository
 	canceller PaymentCanceller
+	notifier  Notifier
 }
 
 var validIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -112,6 +117,7 @@ func (s *Service) Cancel(ctx context.Context, publicID string, userID int64) (Ca
 	result, err := s.repo.Cancel(ctx, publicID, userID, todayWIB())
 	if err == nil {
 		s.releasePayments(ctx, result.ID)
+		s.notifyCancelled(ctx, result)
 	}
 	return result, mapError(err)
 }
@@ -175,4 +181,16 @@ func (s *Service) releasePayments(ctx context.Context, bookingID int64) {
 
 func (s *Service) PurgeIdempotencyKeys(ctx context.Context) (int, error) {
 	return s.repo.PurgeIdempotencyKeys(ctx, idempotencyRetention)
+}
+
+func (s *Service) WithNotifier(notifier Notifier) *Service {
+	s.notifier = notifier
+	return s
+}
+
+func (s *Service) notifyCancelled(ctx context.Context, result CancelResult) {
+	if s.notifier == nil {
+		return
+	}
+	s.notifier.BookingCancelled(context.WithoutCancel(ctx), result.ID, result.RefundAmount)
 }
