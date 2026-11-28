@@ -100,6 +100,7 @@ type CreateParams struct {
 	Start          time.Time
 	End            time.Time
 	IdempotencyKey string
+	HoldMinutes    int
 }
 
 type Repository struct {
@@ -208,7 +209,7 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10))
 		 RETURNING id`,
 		newCode(), params.UserID, carID, driverID, params.RentalType,
-		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutes).Scan(&bookingID)
+		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutesFor(params)).Scan(&bookingID)
 	if err != nil {
 		return Booking{}, false, mapExclusionError(err)
 	}
@@ -322,7 +323,7 @@ func (r *Repository) FindForUser(ctx context.Context, publicID string, userID in
 	return detail, rows.Err()
 }
 
-func (r *Repository) Cancel(ctx context.Context, publicID string, userID int64, today time.Time) (CancelResult, error) {
+func (r *Repository) Cancel(ctx context.Context, publicID string, userID int64, today time.Time, rules Rules) (CancelResult, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return CancelResult{}, err
@@ -349,7 +350,7 @@ func (r *Repository) Cancel(ctx context.Context, publicID string, userID int64, 
 		if !today.Before(start) {
 			return CancelResult{}, ErrStarted
 		}
-		refund, err = refundPaidPayment(ctx, tx, id, RefundPercent(int(start.Sub(today).Hours()/24)))
+		refund, err = refundPaidPayment(ctx, tx, id, rules.RefundPercent(int(start.Sub(today).Hours()/24)))
 		if err != nil {
 			return CancelResult{}, err
 		}
@@ -499,4 +500,11 @@ func requestHash(params CreateParams) string {
 func (r *Repository) PurgeIdempotencyKeys(ctx context.Context, olderThan time.Duration) (int, error) {
 	tag, err := r.db.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < now() - make_interval(secs => $1)`, olderThan.Seconds())
 	return int(tag.RowsAffected()), err
+}
+
+func holdMinutesFor(params CreateParams) int {
+	if params.HoldMinutes == 0 {
+		return holdMinutes
+	}
+	return params.HoldMinutes
 }

@@ -110,8 +110,12 @@ func (s *Service) Complete(ctx context.Context, publicID string, adminID int64) 
 }
 
 func (s *Service) AdminCancel(ctx context.Context, publicID string, adminID int64, input AdminCancelInput) (CancelResult, error) {
+	rules, err := s.currentRules(ctx)
+	if err != nil {
+		return CancelResult{}, err
+	}
 	result, err := s.repo.AdminCancel(ctx, publicID, adminID,
-		AdminCancelParams{Reason: blankToNil(input.Reason), RefundAmount: input.RefundAmount}, todayWIB())
+		AdminCancelParams{Reason: blankToNil(input.Reason), RefundAmount: input.RefundAmount, Rules: rules}, todayWIB())
 	if err == nil {
 		s.releasePayments(ctx, result.ID)
 		s.notifyCancelled(ctx, result)

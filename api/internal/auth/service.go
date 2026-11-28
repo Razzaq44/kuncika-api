@@ -191,8 +191,8 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, input Change
 }
 
 func (s *Service) CreateStaff(ctx context.Context, email, password, fullName, role string) (User, error) {
-	if role != "admin" && role != "management" {
-		return User{}, fmt.Errorf("role must be admin or management, got %q", role)
+	if role != "admin" && role != "management" && role != "superadmin" {
+		return User{}, fmt.Errorf("role must be admin, management or superadmin, got %q", role)
 	}
 	if address, err := mail.ParseAddress(email); err != nil || address.Address != email {
 		return User{}, fmt.Errorf("invalid email %q", email)

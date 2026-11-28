@@ -19,12 +19,12 @@ func main() {
 	_ = godotenv.Load()
 	email := flag.String("email", "", "email address of the new staff user")
 	name := flag.String("name", "", "full name of the new staff user")
-	role := flag.String("role", "", "role: admin or management")
+	role := flag.String("role", "", "role: admin, management or superadmin")
 	flag.Parse()
 
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" || *email == "" || *name == "" || *role == "" {
-		fmt.Fprintln(os.Stderr, "usage: DATABASE_URL=... [STAFF_PASSWORD=...] createuser -email a@b.c -name \"Full Name\" -role admin|management")
+		fmt.Fprintln(os.Stderr, "usage: DATABASE_URL=... [STAFF_PASSWORD=...] createuser -email a@b.c -name \"Full Name\" -role admin|management|superadmin")
 		os.Exit(2)
 	}
 

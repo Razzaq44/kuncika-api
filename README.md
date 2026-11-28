@@ -44,8 +44,10 @@ otherwise the booking stays `expired`, the payment stays `paid` and the booking 
 Midtrans transactions.
 
 **Permissions, not roles.** Every route is guarded by one permission (`booking.cancel`, `report.revenue.read`, ...).
-Roles (`customer`, `admin`, `management`) are just sets of permissions in `internal/platform/permission.go`. JWTs
+Roles (`customer`, `admin`, `management`, `superadmin`) are just sets of permissions in `internal/platform/permission.go`. JWTs
 carry only the role; `GET /me` returns the permissions for the UI.
+
+**Settings.** Business rules that differ between deployments (longest rental, hold minutes, refund days and percentages) are not constants: `internal/settings` holds a typed registry with a default, a range and a description for each key, and only the `superadmin` role (permission `settings.manage`) can read or change them through `GET` and `PUT /settings`. A change is applied all together or not at all, validated per key and as a combination (partial refund never above the full refund), serialised with an advisory lock, recorded in `settings_audit` with who changed what from which value, and used by the next request without a restart. Only overrides are stored, so a deployment that never changes anything behaves exactly like the defaults, and a setting that is set to its default is not stored. The superadmin account is created only from the CLI (`createuser -role superadmin`), never through the API, and it cannot use the back office or the reports. Code never branches on which partner a deployment belongs to; a difference becomes a setting here.
 
 **Hardening.** JSON bodies are capped at 1 MiB (`413 payload_too_large`; photo uploads have their own 5 MB cap). Unknown
 routes, wrong methods and panics answer in the same JSON error format. Every response carries `X-Request-ID` and security
@@ -68,12 +70,13 @@ strings or bodies, so search terms and emails do not end up in logs.
 api/
   cmd/api            HTTP server (graceful shutdown, hold sweeper)
   cmd/migrate        up / down for api/migrations
-  cmd/createuser     create an admin or management user
+  cmd/createuser     create an admin, management or superadmin user
   docs/              openapi.yaml, embedded and served by the API
   internal/
     app/             router, server lifecycle, integration tests
     platform/        config, errors, JWT, permissions, CORS, rate limiting
     mailer/ notify/  SMTP sender; booking confirmation and cancellation emails
+    settings/        business settings only the superadmin can change
     auth/ car/ booking/ payment/ fleet/ report/     handler -> service -> repository
   migrations/        plain SQL, no ORM
 ```

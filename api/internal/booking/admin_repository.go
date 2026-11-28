@@ -104,6 +104,7 @@ type ReturnResult struct {
 type AdminCancelParams struct {
 	Reason       *string
 	RefundAmount *int64
+	Rules        Rules
 }
 
 type RefundResult struct {
@@ -343,7 +344,7 @@ func (r *Repository) AdminCancel(ctx context.Context, publicID string, adminID i
 		}
 		refund = *params.RefundAmount
 	case found:
-		refund = gross * int64(RefundPercent(int(locked.start.Sub(today).Hours()/24))) / 100
+		refund = gross * int64(params.Rules.RefundPercent(int(locked.start.Sub(today).Hours()/24))) / 100
 	}
 	if found && refund > 0 {
 		if err := markRefunded(ctx, tx, paymentID, refund); err != nil {

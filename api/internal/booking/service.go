@@ -3,6 +3,7 @@ package booking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"time"
@@ -42,10 +43,15 @@ type Notifier interface {
 	BookingCancelled(ctx context.Context, bookingID int64, refund int64)
 }
 
+type RuleSource interface {
+	BookingRules(ctx context.Context) (Rules, error)
+}
+
 type Service struct {
 	repo      *Repository
 	canceller PaymentCanceller
 	notifier  Notifier
+	rules     RuleSource
 }
 
 var validIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -88,8 +94,12 @@ func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey strin
 	if !end.After(start) {
 		return Booking{}, false, platform.InvalidRequest(gin.H{"end_date": "must be after start_date"})
 	}
-	if end.Sub(start) > maxRentalDays*24*time.Hour {
-		return Booking{}, false, platform.InvalidRequest(gin.H{"end_date": "rental length is limited to 30 days"})
+	rules, err := s.currentRules(ctx)
+	if err != nil {
+		return Booking{}, false, err
+	}
+	if end.Sub(start) > time.Duration(rules.MaxRentalDays)*24*time.Hour {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"end_date": fmt.Sprintf("rental length is limited to %d days", rules.MaxRentalDays)})
 	}
 
 	created, replayed, err := s.repo.Create(ctx, CreateParams{
@@ -99,6 +109,7 @@ func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey strin
 		Start:          start,
 		End:            end,
 		IdempotencyKey: idempotencyKey,
+		HoldMinutes:    rules.HoldMinutes,
 	})
 	return created, replayed, mapError(err)
 }
@@ -114,7 +125,11 @@ func (s *Service) Detail(ctx context.Context, publicID string, userID int64) (De
 }
 
 func (s *Service) Cancel(ctx context.Context, publicID string, userID int64) (CancelResult, error) {
-	result, err := s.repo.Cancel(ctx, publicID, userID, todayWIB())
+	rules, err := s.currentRules(ctx)
+	if err != nil {
+		return CancelResult{}, err
+	}
+	result, err := s.repo.Cancel(ctx, publicID, userID, todayWIB(), rules)
 	if err == nil {
 		s.releasePayments(ctx, result.ID)
 		s.notifyCancelled(ctx, result)
@@ -147,13 +162,7 @@ func mapError(err error) error {
 }
 
 func RefundPercent(daysBeforeStart int) int {
-	switch {
-	case daysBeforeStart >= fullRefundMinDaysBefore:
-		return fullRefundPercent
-	case daysBeforeStart >= 1:
-		return partialRefundPercent
-	}
-	return 0
+	return DefaultRules().RefundPercent(daysBeforeStart)
 }
 
 func todayWIB() time.Time {
@@ -193,4 +202,44 @@ func (s *Service) notifyCancelled(ctx context.Context, result CancelResult) {
 		return
 	}
 	s.notifier.BookingCancelled(context.WithoutCancel(ctx), result.ID, result.RefundAmount)
+}
+
+type Rules struct {
+	MaxRentalDays        int
+	HoldMinutes          int
+	FullRefundMinDays    int
+	FullRefundPercent    int
+	PartialRefundPercent int
+}
+
+func DefaultRules() Rules {
+	return Rules{
+		MaxRentalDays:        maxRentalDays,
+		HoldMinutes:          holdMinutes,
+		FullRefundMinDays:    fullRefundMinDaysBefore,
+		FullRefundPercent:    fullRefundPercent,
+		PartialRefundPercent: partialRefundPercent,
+	}
+}
+
+func (r Rules) RefundPercent(daysBeforeStart int) int {
+	switch {
+	case daysBeforeStart >= r.FullRefundMinDays:
+		return r.FullRefundPercent
+	case daysBeforeStart >= 1:
+		return r.PartialRefundPercent
+	}
+	return 0
+}
+
+func (s *Service) WithRules(source RuleSource) *Service {
+	s.rules = source
+	return s
+}
+
+func (s *Service) currentRules(ctx context.Context) (Rules, error) {
+	if s.rules == nil {
+		return DefaultRules(), nil
+	}
+	return s.rules.BookingRules(ctx)
 }

@@ -28,6 +28,9 @@ var rolePermissions = map[string][]string{
 		"report.revenue.read",
 		"report.fleet.read",
 	},
+	"superadmin": {
+		"settings.manage",
+	},
 }
 
 func PermissionsFor(role string) []string {

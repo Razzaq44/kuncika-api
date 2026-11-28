@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     REST API for a car-rental business with three kinds of clients: customers (storefront),
-    admins (back office) and management (reports).
+    admins (back office), management (reports) and a superadmin (business settings).
 
     **Conventions**
     - Successful responses wrap the payload in `{"data": ...}`; lists add `{"meta": {page, per_page, total}}`.
@@ -36,6 +36,7 @@ tags:
   - name: Admin drivers
   - name: Admin bookings
   - name: Reports
+  - name: Settings
 paths:
   /cars:
     get:
@@ -778,6 +779,38 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /settings:
+    get:
+      tags: [Settings]
+      summary: Business settings with their current values
+      description: |
+        Only the superadmin can read or change settings. Each setting has a default that applies until it is changed, so a
+        deployment that never touches settings behaves exactly as before. Superadmin accounts are created from the CLI,
+        never through the API.
+      x-permission: settings.manage
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Every setting, content: {application/json: {schema: {$ref: '#/components/schemas/SettingListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Settings]
+      summary: Change one or more settings
+      description: |
+        Applies all given values together or none. A value outside its `min` to `max`, an unknown key, or a combination
+        the rules do not allow (`refund.partial_percent` above `refund.full_percent`) answers `400` and changes nothing.
+        Every change is recorded with the superadmin who made it and the old and new value; sending a value a setting
+        already has changes nothing and records nothing. New values apply to the next request.
+      x-permission: settings.manage
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateSettingsRequest'}}}}
+      responses:
+        '200': {description: Every setting after the change, content: {application/json: {schema: {$ref: '#/components/schemas/SettingListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
 
 components:
   securitySchemes:
@@ -872,7 +905,7 @@ components:
         email: {type: string}
         full_name: {type: string}
         phone: {type: string, nullable: true}
-        role: {type: string, enum: [customer, admin, management]}
+        role: {type: string, enum: [customer, admin, management, superadmin]}
         email_verified: {type: boolean}
     Profile:
       allOf:
@@ -1392,6 +1425,26 @@ components:
             cancelled: {type: integer}
             expired: {type: integer}
         needs_review: {type: integer}
+    Setting:
+      type: object
+      required: [key, value, default, min, max, description]
+      properties:
+        key: {type: string, example: booking.max_rental_days}
+        value: {type: integer}
+        default: {type: integer}
+        min: {type: integer}
+        max: {type: integer}
+        description: {type: string}
+    SettingListResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Setting'}}}}
+    UpdateSettingsRequest:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: object
+          minProperties: 1
+          additionalProperties: {type: integer}
+          example: {booking.max_rental_days: 14}
     SummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Summary'}}}
     RevenuePoint:
       type: object

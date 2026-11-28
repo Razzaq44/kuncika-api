@@ -125,8 +125,8 @@ func TestCreateStaff(t *testing.T) {
 	service := auth.NewService(auth.NewRepository(testPool), "", 0, 0)
 	ctx := context.Background()
 
-	t.Run("creates admin and management users who can sign in with the right permissions", func(t *testing.T) {
-		for _, role := range []string{"admin", "management"} {
+	t.Run("creates admin, management and superadmin users who can sign in with the right permissions", func(t *testing.T) {
+		for _, role := range []string{"admin", "management", "superadmin"} {
 			user, err := service.CreateStaff(ctx, role+"@example.com", "staff-pass-1", "  Staff "+role+"  ", role)
 			if err != nil {
 				t.Fatal(err)
@@ -160,7 +160,7 @@ func TestCreateStaff(t *testing.T) {
 				}
 			})
 		}
-		eq(t, scalar[int](t, "SELECT count(*) FROM users"), 2, "no extra users were created")
+		eq(t, scalar[int](t, "SELECT count(*) FROM users"), 3, "no extra users were created")
 	})
 	t.Run("rejects a duplicate email regardless of case", func(t *testing.T) {
 		_, err := service.CreateStaff(ctx, "ADMIN@example.com", "staff-pass-1", "Dup", "admin")
@@ -228,11 +228,18 @@ func TestCreateUserCommand(t *testing.T) {
 		expectStatus(t, r, 200)
 		eq(t, r.str("data", "user", "role"), "management", "role")
 	})
+	t.Run("creates a superadmin who can open the settings", func(t *testing.T) {
+		_, code := run([]string{"DATABASE_URL=" + testDatabaseURL, "STAFF_PASSWORD=owner-chosen-pass"},
+			"-email", "owner@example.com", "-name", "Owner", "-role", "superadmin")
+		eq(t, code, 0, "exit code")
+		token := call(t, "POST", "/auth/login", "", map[string]any{"email": "owner@example.com", "password": "owner-chosen-pass"}).str("data", "access_token")
+		expectStatus(t, call(t, "GET", "/settings", token, nil), 200)
+	})
 	t.Run("fails with exit code 1 on an invalid role or duplicate email", func(t *testing.T) {
 		_, code := run(databaseEnv, "-email", "x@example.com", "-name", "X", "-role", "customer")
 		eq(t, code, 1, "invalid role")
 		_, code = run(databaseEnv, "-email", "gen@example.com", "-name", "Dup", "-role", "admin")
 		eq(t, code, 1, "duplicate email")
-		eq(t, scalar[int](t, "SELECT count(*) FROM users"), 2, "only the two valid users exist")
+		eq(t, scalar[int](t, "SELECT count(*) FROM users"), 3, "only the three valid users exist")
 	})
 }

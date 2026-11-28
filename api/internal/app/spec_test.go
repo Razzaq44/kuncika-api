@@ -138,8 +138,8 @@ func TestOpenAPIMatchesTheRegisteredRoutes(t *testing.T) {
 	if len(ghosts) > 0 {
 		t.Errorf("operations in the spec that the router does not serve:\n  %s", strings.Join(ghosts, "\n  "))
 	}
-	if len(registered) != 48 {
-		t.Errorf("expected 48 API routes, found %d; update this guard when the API changes on purpose", len(registered))
+	if len(registered) != 50 {
+		t.Errorf("expected 50 API routes, found %d; update this guard when the API changes on purpose", len(registered))
 	}
 }
 
@@ -150,7 +150,7 @@ func TestOpenAPIPermissionsMatchTheMiddleware(t *testing.T) {
 		t.Fatal(err)
 	}
 	tokens := map[string]string{}
-	for _, role := range []string{"customer", "admin", "management"} {
+	for _, role := range []string{"customer", "admin", "management", "superadmin"} {
 		_, tokens[role] = newUser(t, role+"@example.com", role)
 	}
 	concrete := func(path string) string {
@@ -203,7 +203,7 @@ func TestOpenAPIPermissionsMatchTheMiddleware(t *testing.T) {
 			})
 			if hasPermission {
 				known := false
-				for _, role := range []string{"customer", "admin", "management"} {
+				for _, role := range []string{"customer", "admin", "management", "superadmin"} {
 					known = known || platform.HasPermission(role, permission)
 				}
 				if !known {

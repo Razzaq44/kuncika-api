@@ -16,6 +16,7 @@ import (
 	"go-rent/api/internal/payment"
 	"go-rent/api/internal/platform"
 	"go-rent/api/internal/report"
+	"go-rent/api/internal/settings"
 )
 
 const loginLockoutWindow = 15 * time.Minute
@@ -71,7 +72,10 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey).WithNotifier(notifier)
 	payment.NewHandler(paymentService).RegisterRoutes(public, authed, writeLimit)
 
-	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService).WithNotifier(notifier))
+	settingsService := settings.NewService(settings.NewRepository(pool))
+	settings.NewHandler(settingsService).RegisterRoutes(authed, writeLimit)
+
+	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService).WithNotifier(notifier).WithRules(bookingRules{settings: settingsService}))
 	bookingHandler.RegisterRoutes(authed, writeLimit)
 	bookingHandler.RegisterAdminRoutes(authed)
 
