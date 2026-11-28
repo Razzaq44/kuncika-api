@@ -4,8 +4,8 @@ A car-rental backend written in Go (Gin + pgx + PostgreSQL), built as a portfoli
 kinds of clients: customers (storefront), admins (back office) and management (reports). Frontends are not built yet.
 
 The whole HTTP surface is described in [`api/docs/openapi.yaml`](api/docs/openapi.yaml). A running server serves an
-interactive reference (Stoplight Elements, with a working "Try it" panel) at `GET /docs` and the raw spec at
-`GET /openapi.yaml`. The page loads its viewer script from unpkg, so it needs internet access in the browser.
+interactive reference (Scalar, with a built-in request client) at `GET /docs` and the raw spec at
+`GET /openapi.yaml`. The page (Scalar) loads its viewer script from jsDelivr, so it needs internet access in the browser.
 
 ## What it does
 

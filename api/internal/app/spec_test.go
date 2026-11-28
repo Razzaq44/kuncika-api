@@ -240,7 +240,7 @@ func TestAPIReferencePageIsServed(t *testing.T) {
 		t.Fatalf("Content-Type = %q", recorder.Header().Get("Content-Type"))
 	}
 	page := recorder.Body.String()
-	for _, want := range []string{"<elements-api", `apiDescriptionUrl="/openapi.yaml"`, "Rent-car API reference"} {
+	for _, want := range []string{`id="api-reference"`, `data-url="/openapi.yaml"`, "Rent-car API reference"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page must contain %q", want)
 		}
