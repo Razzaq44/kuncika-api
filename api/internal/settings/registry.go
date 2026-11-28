@@ -89,3 +89,20 @@ func merged(current, changes map[string]int) map[string]int {
 	maps.Copy(values, changes)
 	return values
 }
+
+func Validate(values map[string]int) map[string]string {
+	problems := map[string]string{}
+	for key, value := range values {
+		definition, known := definitionOf(key)
+		switch {
+		case !known:
+			problems[key] = "unknown setting"
+		case checkRange(definition, value) != "":
+			problems[key] = checkRange(definition, value)
+		}
+	}
+	if len(problems) > 0 {
+		return problems
+	}
+	return checkCombination(effective(values))
+}

@@ -5,7 +5,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/api ./cmd/api \
  && CGO_ENABLED=0 go build -trimpath -o /out/migrate ./cmd/migrate \
- && CGO_ENABLED=0 go build -trimpath -o /out/createuser ./cmd/createuser
+ && CGO_ENABLED=0 go build -trimpath -o /out/createuser ./cmd/createuser \
+ && CGO_ENABLED=0 go build -trimpath -o /out/bootstrap ./cmd/bootstrap
 
 FROM alpine:3.21
 RUN addgroup -S app && adduser -S app -G app

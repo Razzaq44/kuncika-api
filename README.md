@@ -73,6 +73,8 @@ api/
   cmd/api            HTTP server (graceful shutdown, hold sweeper)
   cmd/migrate        up / down for api/migrations
   cmd/createuser     create an admin, management or superadmin user
+  cmd/bootstrap      first-run setup of a partner: the superadmin and its initial settings
+scripts/provision.sh   set up one standalone partner deployment on a server
   docs/              openapi.yaml, embedded and served by the API
   internal/
     app/             router, server lifecycle, integration tests
@@ -123,6 +125,26 @@ JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
 
 Starts PostgreSQL, applies the migrations and serves the API on port 8080. `docker compose run --rm api createuser -email admin@example.com -name Admin -role admin` creates a staff account.
 
+### Provisioning a partner
+
+Every partner runs as its own standalone deployment: one server, one database, the same code. `scripts/provision.sh` sets one up on a Linux host that has Docker with the compose plugin and curl:
+
+```bash
+bash scripts/provision.sh acme \
+  --superadmin-email owner@acme.com --admin-email admin@acme.com \
+  --settings api/internal/app/testdata/profiles/strict.json \
+  --env-file acme.env --domain api.acme.com
+```
+
+It creates `/opt/rentcar/acme` (`PROVISION_ROOT` changes the place) with a compose file, a database password and a JWT secret generated for that partner (`.env` and `db.env`, mode 600), starts the database, runs the migrations, starts the API, waits for `/healthz`, and creates the superadmin (with the initial settings, audited as that account) and, if asked, an admin. The passwords are generated, printed once and stored nowhere. Options:
+
+- `--settings` takes a profile file, the same format the CI matrix uses, so one file can describe a partner both in production and in tests.
+- `--env-file` carries the partner's own Midtrans, Supabase, SMTP and `APP_URL` values as `KEY=VALUE` lines. Only those keys are accepted, so it cannot override the database or the JWT secret.
+- `--domain` adds Caddy for automatic HTTPS (the DNS record must already point at the host), keeps the API on 127.0.0.1 and trusts only Caddy's forwarded addresses for rate limiting.
+- `--image` uses a published image instead of building from the checkout.
+
+A partner is provisioned once: the script refuses an existing folder, and prints the command that undoes a failed run. `cmd/bootstrap` does the in-container part and validates the settings file before it creates anything.
+
 ### Migrations
 
 `000001_init` is frozen: a test checks its checksum. Every schema change goes into a new numbered migration (`000002` onwards), and a test migrates all the way up and down twice.
@@ -148,6 +170,7 @@ Supabase servers. Notable properties:
 
 ## Known limits
 
+- **Provisioning covers the first setup only.** Upgrading a partner to a new version, backups and restores are manual for now. The script is tested with a fake `docker` in the Go tests and for real, on Docker, by the `provision` CI job; it has not been run on a production VPS.
 - **Email is only tested against a fake SMTP server,** not a real provider. Mail is fire-and-forget: there is no retry queue, so an email lost to an SMTP outage is not resent (the user can ask again).
 - **Commission is recorded, not billed.** The ledger and reports exist; invoicing a partner and collecting the commission is outside this API. Only the superadmin account can read it, so an automated billing job needs its own login for now.
 - **Refunds are recorded, not paid.** The refund amount and rule are applied in the database; the money is returned

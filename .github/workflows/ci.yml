@@ -98,6 +98,57 @@ jobs:
       - name: test with the ${{ matrix.profile }} profile
         run: go test -count=1 -timeout 15m ./...
 
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROVISION_ROOT: ${{ runner.temp }}/partners
+    steps:
+      - uses: actions/checkout@v7
+      - name: provision a partner on this runner
+        run: |
+          set -euo pipefail
+          bash scripts/provision.sh ci-partner \
+            --superadmin-email owner@ci.test --admin-email admin@ci.test \
+            --settings api/internal/app/testdata/profiles/strict.json --port 18080 | tee "$RUNNER_TEMP/provision.out"
+      - name: the partner works as provisioned
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:18080
+          password_of() { sed -n "s/^$1 password: *//p" "$RUNNER_TEMP/provision.out"; }
+          token_of() {
+            curl -fsS -X POST "$base/api/v1/auth/login" -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$1\",\"password\":\"$2\"}" |
+              python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["access_token"])'
+          }
+          superadmin=$(token_of owner@ci.test "$(password_of Superadmin)")
+          admin=$(token_of admin@ci.test "$(password_of Admin)")
+
+          curl -fsS "$base/api/v1/settings" -H "Authorization: Bearer $superadmin" | python3 -c '
+          import json, sys
+          values = {item["key"]: item["value"] for item in json.load(sys.stdin)["data"]}
+          expected = {"booking.max_rental_days": 14, "booking.hold_minutes": 20, "refund.full_min_days_before": 5, "refund.full_percent": 80, "refund.partial_percent": 20}
+          for key, want in expected.items():
+              assert values[key] == want, (key, values[key], want)
+          print("the profile settings are in force")'
+
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/settings" -H "Authorization: Bearer $admin")" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/admin/bookings" -H "Authorization: Bearer $admin")" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/admin/bookings" -H "Authorization: Bearer $superadmin")" = 403
+
+          dir="$PROVISION_ROOT/ci-partner"
+          test "$(stat -c %a "$dir/.env")" = 600
+          test "$(stat -c %a "$dir/db.env")" = 600
+          if bash scripts/provision.sh ci-partner --superadmin-email owner@ci.test; then echo "a second provisioning must be refused"; exit 1; fi
+          docker compose --project-directory "$dir" ps
+      - name: remove the partner
+        if: always()
+        run: |
+          if [ -d "$PROVISION_ROOT/ci-partner" ]; then
+            docker compose --project-directory "$PROVISION_ROOT/ci-partner" logs api || true
+            docker compose --project-directory "$PROVISION_ROOT/ci-partner" down -v
+          fi
+
   vulnerabilities:
     runs-on: ubuntu-latest
     defaults:
