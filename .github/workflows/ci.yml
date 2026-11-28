@@ -101,10 +101,10 @@ jobs:
   provision:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      PROVISION_ROOT: ${{ runner.temp }}/partners
     steps:
       - uses: actions/checkout@v7
+      - name: choose the folder for the partner
+        run: echo "PROVISION_ROOT=$RUNNER_TEMP/partners" >> "$GITHUB_ENV"
       - name: provision a partner on this runner
         run: |
           set -euo pipefail
