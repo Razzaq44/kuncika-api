@@ -49,7 +49,7 @@ func payableAt(t *testing.T, rate int64, startOffset int) payable {
 }
 
 func TestCommissionIsOffByDefault(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, superadmin := newSuperadmin(t)
 	p := newPayable(t, 7)
 	expectStatus(t, p.notify(t, "settlement", "accept"), 200)
@@ -185,7 +185,7 @@ func TestCommissionIsNotRecordedWithoutAPaidPayment(t *testing.T) {
 }
 
 func TestCommissionUsesTheSettingsInForceWhenPaid(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, superadmin := newSuperadmin(t)
 	setCommission(t, superadmin, 1000, 0)
 	first := newPayable(t, 5)
@@ -206,7 +206,7 @@ func TestCommissionUsesTheSettingsInForceWhenPaid(t *testing.T) {
 }
 
 func TestCommissionReversalFollowsTheRefund(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, superadmin := newSuperadmin(t)
 	_, admin := newUser(t, "admin@example.com", "admin")
 	setCommission(t, superadmin, 1000, 0)
@@ -286,7 +286,7 @@ func TestCommissionReversalFollowsTheRefund(t *testing.T) {
 }
 
 func TestCommissionSummaryNetsAFullRefundToZero(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, superadmin := newSuperadmin(t)
 	setCommission(t, superadmin, 1000, 0)
 	p := newPayable(t, 7)

@@ -102,6 +102,15 @@ func runTests(m *testing.M) int {
 	defer storageServer.Close()
 	fakeStorageURL = storageServer.URL
 
+	if name := os.Getenv("TEST_PROFILE"); name != "" && name != activeProfileName {
+		loaded, err := loadProfile(name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "profile: %v\n", err)
+			return 1
+		}
+		activeProfile, activeProfileName = loaded, name
+	}
+
 	testRouter = app.NewRouterWithMailer(testPool, baseConfig(), fakeMail)
 	return m.Run()
 }
@@ -213,7 +222,7 @@ func expectError(t *testing.T, r response, status int, code string) {
 	}
 }
 
-func reset(t *testing.T) {
+func resetDefaults(t *testing.T) {
 	t.Helper()
 	mustExec(t, "TRUNCATE users, cars, drivers, payment_notifications RESTART IDENTITY CASCADE")
 	fakeSnap.reset()

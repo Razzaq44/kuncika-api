@@ -16,7 +16,7 @@ func eventCount(t *testing.T, bookingID int64, from, to string) int {
 }
 
 func TestCreateBookingSuccess(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	userID, token := newUser(t, "budi@example.com", "customer")
 	carID := newCar(t, "avanza", 350000, 150000)
 
@@ -67,7 +67,7 @@ func TestCreateBookingSuccess(t *testing.T) {
 }
 
 func TestCreateBookingValidation(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	carID := newCar(t, "avanza", 350000, 150000)
 
@@ -122,7 +122,7 @@ func TestCreateBookingValidation(t *testing.T) {
 }
 
 func TestCreateBookingCarConflicts(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	otherID, _ := newUser(t, "other@example.com", "customer")
 	_, token := newUser(t, "budi@example.com", "customer")
 	carID := newCar(t, "avanza", 350000, 0)

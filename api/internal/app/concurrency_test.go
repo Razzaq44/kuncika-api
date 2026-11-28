@@ -123,7 +123,7 @@ func TestConcurrentHoldLimitPerUser(t *testing.T) {
 }
 
 func TestConcurrentCancelRefundsOnce(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	carID := newCar(t, "avanza", 350000, 0)
 	id := confirmedBooking(t, token, carID, 10, 12, 1000000)

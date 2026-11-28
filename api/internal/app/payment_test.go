@@ -63,7 +63,7 @@ func (p payable) bookingStatus(t *testing.T) string {
 }
 
 func TestPaySuccess(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	carID := newCar(t, "avanza", 350000, 0)
 	created := book(t, token, carID, "self_drive", 5, 8)

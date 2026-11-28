@@ -1,0 +1,7 @@
+{
+  "description": "A partner with the platform commission switched on; booking rules stay at their defaults",
+  "settings": {
+    "commission.rate_bps": 1500,
+    "commission.flat_fee": 2500
+  }
+}

@@ -138,7 +138,7 @@ func TestLatePaymentThatIsReconfirmedSendsTheEmail(t *testing.T) {
 }
 
 func TestBookingCancelledEmail(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	userID, customer := newUser(t, "budi@example.com", "customer")
 	_, admin := newUser(t, "admin@example.com", "admin")
 	to := "budi@example.com"
@@ -229,7 +229,7 @@ func TestBookingCancelledEmail(t *testing.T) {
 }
 
 func TestMailFailureDoesNotBreakTheBookingFlow(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	fakeMail.failSends(errMailDown)
 
 	t.Run("payment confirmation", func(t *testing.T) {

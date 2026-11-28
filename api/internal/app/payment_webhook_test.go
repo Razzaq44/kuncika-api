@@ -300,7 +300,7 @@ func TestWebhookLatePayments(t *testing.T) {
 }
 
 func TestPaymentThenCancelRefunds(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	cases := []struct {
 		daysBefore int
 		percent    int64

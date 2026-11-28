@@ -288,7 +288,7 @@ func TestAdminReturnLateFeeArithmetic(t *testing.T) {
 }
 
 func TestAdminCancelBooking(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	adminID, admin := newUser(t, "admin@example.com", "admin")
 	userID, customer := newUser(t, "budi@example.com", "customer")
 	cancelWith := func(id int64, body any) response { return call(t, "POST", adminBookingPath(id, "cancel"), admin, body) }
@@ -559,7 +559,7 @@ func TestAdminRecordRefundResolvesFlaggedBooking(t *testing.T) {
 }
 
 func TestConcurrentAdminOperations(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, admin := newUser(t, "admin@example.com", "admin")
 	_, customer := newUser(t, "budi@example.com", "customer")
 	cars := make([]int64, 8)
@@ -610,7 +610,7 @@ func TestConcurrentAdminOperations(t *testing.T) {
 		}
 	})
 	t.Run("two bookings compete for one driver through a reassignment", func(t *testing.T) {
-		reset(t)
+		resetDefaults(t)
 		_, admin := newUser(t, "admin@example.com", "admin")
 		_, customer := newUser(t, "budi@example.com", "customer")
 		first, second := newDriver(t, "One"), newDriver(t, "Dua")

@@ -33,7 +33,7 @@ func auditRows(t *testing.T) int {
 }
 
 func TestSettingsAreSuperadminOnly(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, customer := newUser(t, "budi@example.com", "customer")
 	_, admin := newUser(t, "admin@example.com", "admin")
 	_, management := newUser(t, "management@example.com", "management")
@@ -65,7 +65,7 @@ func TestSettingsAreSuperadminOnly(t *testing.T) {
 }
 
 func TestSettingsListShowsDefaults(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newSuperadmin(t)
 
 	r := call(t, "GET", settingsPath, token, nil)
@@ -97,7 +97,7 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 }
 
 func TestSettingsUpdate(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	superadminID, token := newSuperadmin(t)
 
 	t.Run("a change is returned, stored and audited", func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestSettingsUpdate(t *testing.T) {
 }
 
 func TestSettingsRejectInvalidInput(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newSuperadmin(t)
 	invalid := map[string]map[string]any{
 		"unknown key":                    {"booking.max_rentals": 5},
@@ -211,7 +211,7 @@ func TestSettingsCombinationIsCheckedAgainstStoredValues(t *testing.T) {
 }
 
 func TestSettingsChangeTheBookingRules(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, superadmin := newSuperadmin(t)
 	_, customer := newUser(t, "budi@example.com", "customer")
 	carID := newCar(t, "avanza", 350000, 0)
@@ -233,7 +233,7 @@ func TestSettingsChangeTheBookingRules(t *testing.T) {
 	})
 
 	t.Run("hold minutes", func(t *testing.T) {
-		reset(t)
+		resetDefaults(t)
 		_, superadmin := newSuperadmin(t)
 		_, customer := newUser(t, "budi@example.com", "customer")
 		carID := newCar(t, "avanza", 350000, 0)
@@ -250,7 +250,7 @@ func TestSettingsChangeTheBookingRules(t *testing.T) {
 	})
 
 	t.Run("refund percentages follow the settings", func(t *testing.T) {
-		reset(t)
+		resetDefaults(t)
 		_, superadmin := newSuperadmin(t)
 		_, customer := newUser(t, "budi@example.com", "customer")
 		expectStatus(t, setSetting(t, superadmin, map[string]any{
@@ -272,7 +272,7 @@ func TestSettingsChangeTheBookingRules(t *testing.T) {
 	})
 
 	t.Run("an admin cancellation follows the same settings", func(t *testing.T) {
-		reset(t)
+		resetDefaults(t)
 		_, superadmin := newSuperadmin(t)
 		_, admin := newUser(t, "admin@example.com", "admin")
 		userID, _ := newUser(t, "budi@example.com", "customer")
@@ -286,7 +286,7 @@ func TestSettingsChangeTheBookingRules(t *testing.T) {
 	})
 
 	t.Run("restoring the defaults restores the old behaviour", func(t *testing.T) {
-		reset(t)
+		resetDefaults(t)
 		_, superadmin := newSuperadmin(t)
 		_, customer := newUser(t, "budi@example.com", "customer")
 		expectStatus(t, setSetting(t, superadmin, map[string]any{"refund.full_percent": 50, "refund.partial_percent": 0}), 200)

@@ -50,7 +50,7 @@ func TestCancelHeldBooking(t *testing.T) {
 }
 
 func TestCancelConfirmedRefundTiers(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 
 	cases := []struct {
@@ -79,7 +79,7 @@ func TestCancelConfirmedRefundTiers(t *testing.T) {
 }
 
 func TestCancelRefundRounding(t *testing.T) {
-	reset(t)
+	resetDefaults(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	cases := []struct {
 		name       string

@@ -65,6 +65,39 @@ jobs:
       - name: test with the race detector
         run: go test -race -count=1 -timeout 40m ./...
 
+  profiles:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [commission, strict]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_ADMIN_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      TEST_PROFILE: ${{ matrix.profile }}
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+      - name: test with the ${{ matrix.profile }} profile
+        run: go test -count=1 -timeout 15m ./...
+
   vulnerabilities:
     runs-on: ubuntu-latest
     defaults:

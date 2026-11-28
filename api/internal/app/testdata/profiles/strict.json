@@ -1,0 +1,10 @@
+{
+  "description": "A partner with tighter booking rules: shorter rentals and holds, a later and smaller refund",
+  "settings": {
+    "booking.max_rental_days": 14,
+    "booking.hold_minutes": 20,
+    "refund.full_min_days_before": 5,
+    "refund.full_percent": 80,
+    "refund.partial_percent": 20
+  }
+}

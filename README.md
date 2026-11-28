@@ -143,6 +143,7 @@ Supabase servers. Notable properties:
 - Concurrency tests race bookings, drivers, holds, cancellations, webhooks and maintenance and assert the invariants
   (no overlapping active bookings, one refund, one confirmation).
 - Constraints are tested in SQL directly, apart from the HTTP layer.
+- **Partner profiles.** `TEST_PROFILE=<name> go test ./...` runs the whole suite with that profile's settings stored (`api/internal/app/testdata/profiles/<name>.json`: `commission` turns the commission on, `strict` tightens rentals, holds and refunds). CI runs every profile as a matrix job next to the default run, so a change made for one kind of partner that breaks another fails before it is released. A test whose expected numbers are the defaults (refund tiers, the 15-minute hold, the settings API itself) starts with `resetDefaults` instead of `reset` and so ignores the profile; every other test runs under all of them. Guard tests check that each profile file is valid, is really applied, and is listed in the CI matrix. A new kind of partner means a new profile file and a name in `.github/workflows/ci.yml`.
 - The suite sets `Config.BcryptCost` to the cheapest cost, because hashing a password for every test user was about half of the run time (from about 142 s to 75 s). Production never sets it and always uses bcrypt's default; a test pins that.
 
 ## Known limits
