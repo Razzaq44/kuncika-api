@@ -1,0 +1,1461 @@
+openapi: 3.0.3
+info:
+  title: Rent-car API
+  version: 1.0.0
+  description: |
+    REST API for a car-rental business with three kinds of clients: customers (storefront),
+    admins (back office) and management (reports).
+
+    **Conventions**
+    - Successful responses wrap the payload in `{"data": ...}`; lists add `{"meta": {page, per_page, total}}`.
+    - Errors always look like `{"error": {"code", "message", "details"}}`. `code` is stable and meant for
+      programs; `message` is for humans; `details` maps field names to what is wrong.
+    - Dates are `YYYY-MM-DD` and half-open: a rental of `[start_date, end_date)` does not occupy `end_date`.
+    - Timestamps are RFC 3339. Money is an integer amount of rupiah.
+    - Authentication uses `Authorization: Bearer <access token>` from `POST /auth/login`.
+    - Each protected operation lists the permission it needs in `x-permission`. Roles map to permissions in
+      `internal/platform/permission.go`.
+    - Rate limits return `429 rate_limited` with a `Retry-After` header: login, register and refresh per IP;
+      booking creation, payment, profile and password changes per user.
+    - Every response carries an `X-Request-ID` header (a valid one sent by the client is echoed); quote it when reporting a problem.
+    - Unknown routes answer `404 not_found` and unsupported methods `405 method_not_allowed`, in the same error format.
+    - JSON request bodies are limited to 1 MiB (`413 payload_too_large`).
+
+    Unversioned routes that are not described here: `GET /healthz`, `GET /openapi.yaml` and `GET /docs`.
+servers:
+  - url: /api/v1
+tags:
+  - name: Catalog
+  - name: Auth
+  - name: Account
+  - name: Bookings
+  - name: Payments
+  - name: Admin cars
+  - name: Admin drivers
+  - name: Admin bookings
+  - name: Reports
+paths:
+  /cars:
+    get:
+      tags: [Catalog]
+      summary: List active cars
+      description: Optionally keeps only cars that are free for the whole `[from, to)` range.
+      security: []
+      parameters:
+        - {name: category, in: query, schema: {$ref: '#/components/schemas/CarCategory'}}
+        - {name: transmission, in: query, schema: {$ref: '#/components/schemas/Transmission'}}
+        - {name: seats_min, in: query, schema: {type: integer, minimum: 1}}
+        - {name: price_max, in: query, schema: {type: integer, minimum: 1}}
+        - {name: from, in: query, description: "Must be sent together with `to`.", schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {name: sort, in: query, schema: {type: string, enum: [newest, price_asc, price_desc], default: newest}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Cars, content: {application/json: {schema: {$ref: '#/components/schemas/CarListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /cars/{slug}:
+    get:
+      tags: [Catalog]
+      summary: Car detail with photos
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/Slug'}
+      responses:
+        '200': {description: The car, content: {application/json: {schema: {$ref: '#/components/schemas/CarDetailResponse'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /cars/{slug}/availability:
+    get:
+      tags: [Catalog]
+      summary: Dates on which the car cannot be booked
+      description: Combines active bookings and maintenance. The range is limited to 366 days.
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/Slug'}
+        - {name: from, in: query, required: true, schema: {type: string, format: date}}
+        - {name: to, in: query, required: true, schema: {type: string, format: date}}
+      responses:
+        '200': {description: Unavailable ranges, content: {application/json: {schema: {$ref: '#/components/schemas/AvailabilityResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create a customer account
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RegisterRequest'}}}}
+      responses:
+        '201': {description: Account created, content: {application/json: {schema: {$ref: '#/components/schemas/UserResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      description: A wrong password and an unknown email produce the same 401 so accounts cannot be enumerated.
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoginRequest'}}}}
+      responses:
+        '200': {description: Tokens, content: {application/json: {schema: {$ref: '#/components/schemas/TokenPairResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange a refresh token for a new pair
+      description: Refresh tokens are single use; the old one stops working immediately.
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RefreshRequest'}}}}
+      responses:
+        '200': {description: New tokens, content: {application/json: {schema: {$ref: '#/components/schemas/TokenPairResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke a refresh token
+      description: Idempotent. Only tokens that belong to the caller can be revoked.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RefreshRequest'}}}}
+      responses:
+        '204': {description: Revoked}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Email a password reset link
+      description: |
+        Always answers `202`, whether or not the email is registered, so the endpoint cannot be used to find out who has
+        an account. A registered address gets a link valid for 1 hour; at most one link is sent per minute per account.
+        The link points to `APP_URL/reset-password?token=...`, and the frontend sends that token to `POST /auth/reset-password`.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ForgotPasswordRequest'}}}}
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/MessageResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Set a new password with a reset token
+      description: |
+        A token works once. Resetting revokes every refresh token of the account, so all sessions must sign in again,
+        and also marks the email as verified. Invalid, expired and used tokens all answer `400 invalid_token`.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ResetPasswordRequest'}}}}
+      responses:
+        '204': {description: Password changed}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /auth/verify-email:
+    post:
+      tags: [Auth]
+      summary: Confirm an email address with the emailed token
+      description: A token is valid for 24 hours and works once. Invalid, expired and used tokens answer `400 invalid_token`.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TokenRequest'}}}}
+      responses:
+        '204': {description: Email verified}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /auth/resend-verification:
+    post:
+      tags: [Auth]
+      summary: Send the verification email again
+      description: At most one email per minute; a request inside that minute is accepted but sends nothing. Answers `409 already_verified` once verified.
+      security: [{bearerAuth: []}]
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/MessageResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /me:
+    get:
+      tags: [Account]
+      summary: Current user with the permissions of their role
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Profile, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    patch:
+      tags: [Account]
+      summary: Update name and phone
+      description: Send only the fields to change. An empty or blank `phone` clears it.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateProfileRequest'}}}}
+      responses:
+        '200': {description: Updated profile, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /me/password:
+    post:
+      tags: [Account]
+      summary: Change the password
+      description: Signs out every session by revoking all refresh tokens.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ChangePasswordRequest'}}}}
+      responses:
+        '204': {description: Password changed}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
+  /bookings:
+    post:
+      tags: [Bookings]
+      summary: Hold a car for 15 minutes
+      description: |
+        Prices are copied from the car at this moment. Fails with `409` and one of `car_unavailable`,
+        `driver_unavailable` (with-driver rentals pick a free driver automatically) or `hold_limit_reached`
+        (at most 3 unpaid holds per customer). The start date may not be in the past and a rental lasts at most 30 days.
+        Requires a verified email (`403 email_not_verified`; see `POST /auth/resend-verification`).
+      x-permission: booking.create
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Makes retries safe. Repeating the same request with the same key (8 to 64 characters: letters, digits, `_` or `-`)
+            returns the original booking with `Idempotent-Replayed: true` instead of creating another one. Reusing a key
+            with a different car, rental type or dates answers `422 idempotency_key_reuse`. Keys are per customer and kept for 24 hours.
+          schema: {type: string, pattern: "^[A-Za-z0-9_-]{8,64}$"}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateBookingRequest'}}}}
+      responses:
+        '201': {description: Booking held, headers: {Idempotent-Replayed: {description: "`true` when this is a replay of an earlier request with the same Idempotency-Key", schema: {type: string, enum: ["true"]}}}, content: {application/json: {schema: {$ref: '#/components/schemas/BookingResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {description: "The Idempotency-Key was already used with a different request. Code `idempotency_key_reuse`.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    get:
+      tags: [Bookings]
+      summary: The caller's bookings, newest first
+      x-permission: booking.read_own
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/BookingStatus'}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Bookings, content: {application/json: {schema: {$ref: '#/components/schemas/BookingListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /bookings/{id}:
+    get:
+      tags: [Bookings]
+      summary: Booking detail
+      description: The driver is only shown once the booking is confirmed. Other customers' bookings answer 404.
+      x-permission: booking.read_own
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: The booking, content: {application/json: {schema: {$ref: '#/components/schemas/BookingDetailResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /bookings/{id}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Cancel a held or confirmed booking before the rental starts
+      description: |
+        A confirmed booking is refunded 100% when at least 3 days remain before `start_date` (WIB) and 50% otherwise.
+        The refund is recorded on the payment; the money itself is returned manually by an admin.
+        Pending Midtrans transactions of the booking are cancelled at Midtrans.
+      x-permission: booking.cancel_own
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: Cancelled, content: {application/json: {schema: {$ref: '#/components/schemas/CancelResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /bookings/{id}/pay:
+    post:
+      tags: [Payments]
+      summary: Start a Midtrans Snap payment for a held booking
+      description: |
+        The amount always comes from the booking, never from the request. Calling again while the transaction is
+        still valid returns the same token. A transaction expires together with the hold.
+        Errors: `409 invalid_state`, `410 hold_expired`, `502 payment_provider_error`, `503 payment_unavailable`.
+      x-permission: payment.create_own
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: Snap transaction, content: {application/json: {schema: {$ref: '#/components/schemas/PayResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '410': {$ref: '#/components/responses/Gone'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /webhooks/midtrans:
+    post:
+      tags: [Payments]
+      summary: Midtrans HTTP notification
+      description: |
+        Called by Midtrans, not by clients. The signature (`SHA512(order_id + status_code + gross_amount + key)`)
+        is verified, a transition to paid is confirmed with the Midtrans status API, duplicates are ignored and
+        late or out-of-order notifications never move a payment backwards. Cases that are deliberately ignored
+        still answer 200 so Midtrans does not retry. `503 verification_unavailable` asks Midtrans to retry.
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MidtransNotification'}}}}
+      responses:
+        '200': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/StatusOK'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+
+  /admin/cars:
+    get:
+      tags: [Admin cars]
+      summary: All cars, including inactive ones
+      x-permission: car.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/ActiveStatus'}}
+        - {name: category, in: query, schema: {$ref: '#/components/schemas/CarCategory'}}
+        - {name: q, in: query, description: "Case-insensitive match on brand, model or plate number.", schema: {type: string, maxLength: 100}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Cars, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCarListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Admin cars]
+      summary: Create a car
+      description: The slug is generated from brand, model and year (`-2`, `-3` for duplicates). Plate numbers are normalised and unique (`409 plate_taken`).
+      x-permission: car.write
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateCarRequest'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCarResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/cars/{id}:
+    get:
+      tags: [Admin cars]
+      summary: Car with plate number and photos
+      x-permission: car.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: The car, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCarDetailResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Admin cars]
+      summary: Update a car
+      description: |
+        Send only the fields to change. The slug never changes. Existing bookings keep the price they were made
+        at. Setting `status` to `inactive` hides the car and rejects new bookings without touching existing ones.
+      x-permission: car.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateCarRequest'}}}}
+      responses:
+        '200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCarResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/cars/{id}/photos:
+    post:
+      tags: [Admin cars]
+      summary: Add a photo
+      description: |
+        Either upload a file (`multipart/form-data`, field `file`, JPEG, PNG or WebP up to 5 MB; the type is detected
+        from the content) which is stored in Supabase Storage, or register an existing URL as JSON.
+        Errors: `413 file_too_large`, `502 storage_error`, `503 storage_unavailable`.
+      x-permission: car.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                position: {type: integer, minimum: 0, maximum: 1000}
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterPhotoRequest'}
+      responses:
+        '201': {description: Photo added, content: {application/json: {schema: {$ref: '#/components/schemas/PhotoResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /admin/cars/{id}/photos/{photo_id}:
+    delete:
+      tags: [Admin cars]
+      summary: Delete a photo
+      description: Also removes the stored object when the photo lives in our Supabase bucket (best effort).
+      x-permission: car.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/PhotoId'}]
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/cars/{id}/maintenance:
+    get:
+      tags: [Admin cars]
+      summary: Maintenance blocks of a car, oldest first
+      x-permission: car.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: Blocks, content: {application/json: {schema: {$ref: '#/components/schemas/BlockListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Admin cars]
+      summary: Block a car for maintenance
+      description: |
+        Rejected with `409 car_unavailable` (and `details.bookings` listing the booking codes) when active bookings
+        overlap, and with `409 block_overlap` when another maintenance block overlaps. Lapsed holds do not count.
+      x-permission: maintenance.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BlockRequest'}}}}
+      responses:
+        '201': {description: Block created, content: {application/json: {schema: {$ref: '#/components/schemas/BlockResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/cars/{id}/maintenance/{block_id}:
+    delete:
+      tags: [Admin cars]
+      summary: Remove a maintenance block
+      x-permission: maintenance.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/BlockId'}]
+      responses:
+        '204': {description: Removed}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /admin/drivers:
+    get:
+      tags: [Admin drivers]
+      summary: Drivers
+      x-permission: driver.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/ActiveStatus'}}
+        - {name: q, in: query, description: Case-insensitive match on name or license number., schema: {type: string, maxLength: 100}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Drivers, content: {application/json: {schema: {$ref: '#/components/schemas/DriverListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Admin drivers]
+      summary: Create a driver
+      x-permission: driver.write
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateDriverRequest'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/DriverResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/drivers/{id}:
+    patch:
+      tags: [Admin drivers]
+      summary: Update a driver
+      description: Deactivating a driver does not cancel their existing bookings.
+      x-permission: driver.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateDriverRequest'}}}}
+      responses:
+        '200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/DriverResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/drivers/{id}/blocks:
+    get:
+      tags: [Admin drivers]
+      summary: Leave blocks of a driver, oldest first
+      x-permission: driver.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: Blocks, content: {application/json: {schema: {$ref: '#/components/schemas/BlockListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Admin drivers]
+      summary: Block a driver (leave)
+      description: Same conflict rules as car maintenance, with `409 driver_unavailable` for active bookings.
+      x-permission: driver_block.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BlockRequest'}}}}
+      responses:
+        '201': {description: Block created, content: {application/json: {schema: {$ref: '#/components/schemas/BlockResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/drivers/{id}/blocks/{block_id}:
+    delete:
+      tags: [Admin drivers]
+      summary: Remove a leave block
+      x-permission: driver_block.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/BlockId'}]
+      responses:
+        '204': {description: Removed}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /admin/bookings:
+    get:
+      tags: [Admin bookings]
+      summary: All bookings, newest first
+      description: |
+        `review=true` lists bookings that are `cancelled` or `expired` but still have a `paid` payment, i.e. a
+        late payment waiting for a manual refund (see `POST /admin/bookings/{id}/refund`).
+      x-permission: booking.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/BookingStatus'}}
+        - {name: car_id, in: query, schema: {type: integer, minimum: 1}}
+        - {name: from, in: query, description: "Bookings overlapping [from, to). Must be sent together with `to`.", schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {name: q, in: query, description: "Case-insensitive match on booking code, customer name or email.", schema: {type: string, maxLength: 100}}
+        - {name: review, in: query, schema: {type: boolean}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Bookings, content: {application/json: {schema: {$ref: '#/components/schemas/AdminBookingListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/bookings/{id}:
+    get:
+      tags: [Admin bookings]
+      summary: Full booking detail
+      x-permission: booking.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: The booking, content: {application/json: {schema: {$ref: '#/components/schemas/AdminBookingDetailResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/bookings/{id}/pickup:
+    post:
+      tags: [Admin bookings]
+      summary: Hand the car over (confirmed to picked_up)
+      x-permission: booking.pickup
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PickupRequest'}}}}
+      responses:
+        '200': {description: Picked up, content: {application/json: {schema: {$ref: '#/components/schemas/BookingResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/bookings/{id}/return:
+    post:
+      tags: [Admin bookings]
+      summary: Take the car back (picked_up to returned)
+      description: |
+        The odometer may not be lower than at pickup. `late_days` adds a late fee of
+        `late_days x 1.5 x (daily_rate + driver_daily_fee)`, rounded down, paid on the spot (not through Midtrans).
+      x-permission: booking.return
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReturnRequest'}}}}
+      responses:
+        '200': {description: Returned, content: {application/json: {schema: {$ref: '#/components/schemas/ReturnResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/bookings/{id}/complete:
+    post:
+      tags: [Admin bookings]
+      summary: Close the booking (returned to completed)
+      x-permission: booking.complete
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: Completed, content: {application/json: {schema: {$ref: '#/components/schemas/BookingResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/bookings/{id}/cancel:
+    post:
+      tags: [Admin bookings]
+      summary: Cancel a held or confirmed booking
+      description: |
+        Allowed on or after the start date too. The default refund is 100% with 3 or more days to go, 50% for 1 to 2
+        days and 0% from the start date. `refund_amount` overrides that (needs `refund.override`, may not exceed what
+        was paid; 0 means no refund and leaves the payment `paid`). The body is optional.
+      x-permission: booking.cancel
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: false, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCancelRequest'}}}}
+      responses:
+        '200': {description: Cancelled, content: {application/json: {schema: {$ref: '#/components/schemas/CancelResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/bookings/{id}/driver:
+    patch:
+      tags: [Admin bookings]
+      summary: Reassign the driver of a with-driver booking
+      description: The new driver must be active and free (no overlapping booking or leave). Answers `409 driver_unavailable` otherwise.
+      x-permission: booking.reassign_driver
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReassignDriverRequest'}}}}
+      responses:
+        '200': {description: Reassigned, content: {application/json: {schema: {$ref: '#/components/schemas/BookingResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/bookings/{id}/refund:
+    post:
+      tags: [Admin bookings]
+      summary: Record a manual refund
+      description: |
+        For a `cancelled` or `expired` booking that still has a `paid` payment (typically a payment that arrived
+        after the hold lapsed). Marks the payment `refunded`.
+      x-permission: refund.override
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RecordRefundRequest'}}}}
+      responses:
+        '200': {description: Refund recorded, content: {application/json: {schema: {$ref: '#/components/schemas/RefundResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /reports/summary:
+    get:
+      tags: [Reports]
+      summary: Revenue and booking counts for a period
+      description: |
+        Revenue is `total_amount + late_fee` of bookings that are `confirmed`, `picked_up`, `returned` or `completed`
+        and have a `paid` payment, grouped by the rental start date. `to` is exclusive and the range is limited to 366 days.
+      x-permission: report.revenue.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Summary, content: {application/json: {schema: {$ref: '#/components/schemas/SummaryResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/revenue:
+    get:
+      tags: [Reports]
+      summary: Revenue time series
+      description: Periods without revenue are included with zeros. Weeks start on Monday and are labelled with their first day.
+      x-permission: report.revenue.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {name: group_by, in: query, schema: {type: string, enum: [day, week, month], default: day}}
+      responses:
+        '200': {description: Series, content: {application/json: {schema: {$ref: '#/components/schemas/RevenueResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/utilization:
+    get:
+      tags: [Reports]
+      summary: Fleet utilisation
+      description: |
+        Used days are the distinct days covered by confirmed, picked_up, returned or completed bookings, excluding
+        maintenance days. Available days are the days in the range minus maintenance days. Inactive cars without
+        usage are left out.
+      x-permission: report.fleet.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Utilisation, content: {application/json: {schema: {$ref: '#/components/schemas/UtilizationResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/top-cars:
+    get:
+      tags: [Reports]
+      summary: Cars ranked by revenue
+      x-permission: report.revenue.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 10}}
+      responses:
+        '200': {description: Ranking, content: {application/json: {schema: {$ref: '#/components/schemas/TopCarsResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/rental-type:
+    get:
+      tags: [Reports]
+      summary: Self-drive versus with-driver
+      x-permission: report.revenue.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Always two rows, content: {application/json: {schema: {$ref: '#/components/schemas/RentalTypeResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    PhotoId: {name: photo_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    BlockId: {name: block_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    Slug: {name: slug, in: path, required: true, schema: {type: string}}
+    Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+    PerPage: {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+    From: {name: from, in: query, required: true, schema: {type: string, format: date}}
+    To: {name: to, in: query, required: true, description: Exclusive., schema: {type: string, format: date}}
+  responses:
+    BadRequest:
+      description: The request is invalid. `details` maps each offending field to the failed rule. Code `invalid_request`, or `invalid_token` for a bad emailed token.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: Missing, invalid or expired token, or wrong credentials. Code `unauthorized`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: The role lacks the permission (`forbidden`), the email is not verified yet (`email_not_verified`, booking only), or a webhook signature is wrong.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: No such resource, or it belongs to someone else. Code `not_found`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: |
+        The request conflicts with the current state. Codes: `email_taken`, `car_unavailable`, `driver_unavailable`,
+        `hold_limit_reached`, `already_verified`, `invalid_state`, `plate_taken`, `license_taken`, `block_overlap`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Gone:
+      description: The hold has expired. Code `hold_expired`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PayloadTooLarge:
+      description: |
+        The request is larger than allowed: JSON bodies are limited to 1 MiB (code `payload_too_large`) and photo
+        uploads to 5 MB (code `file_too_large`).
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    TooManyRequests:
+      description: Rate limit exceeded. Code `rate_limited`; wait `Retry-After` seconds.
+      headers:
+        Retry-After: {description: Seconds to wait, schema: {type: integer}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    BadGateway:
+      description: An upstream service failed. Codes `payment_provider_error`, `storage_error`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    ServiceUnavailable:
+      description: The feature is not configured or an upstream check failed. Codes `payment_unavailable`, `storage_unavailable`, `verification_unavailable`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code: {type: string, example: car_unavailable}
+            message: {type: string}
+            details: {type: object, additionalProperties: true}
+    Meta:
+      type: object
+      required: [page, per_page, total]
+      properties:
+        page: {type: integer}
+        per_page: {type: integer}
+        total: {type: integer}
+    StatusOK:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok]}
+    CarCategory: {type: string, enum: [city, sedan, suv, mpv, luxury]}
+    Transmission: {type: string, enum: [manual, automatic]}
+    FuelType: {type: string, enum: [petrol, diesel, electric, hybrid]}
+    ActiveStatus: {type: string, enum: [active, inactive]}
+    RentalType: {type: string, enum: [self_drive, with_driver]}
+    BookingStatus: {type: string, enum: [held, confirmed, picked_up, returned, completed, cancelled, expired]}
+    PaymentStatus: {type: string, enum: [pending, paid, failed, expired, refunded]}
+    Date: {type: string, format: date}
+
+    User:
+      type: object
+      required: [id, email, full_name, phone, role, email_verified]
+      properties:
+        id: {type: integer, format: int64}
+        email: {type: string}
+        full_name: {type: string}
+        phone: {type: string, nullable: true}
+        role: {type: string, enum: [customer, admin, management]}
+        email_verified: {type: boolean}
+    Profile:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [permissions]
+          properties:
+            permissions: {type: array, items: {type: string}}
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, expires_in, user]
+      properties:
+        access_token: {type: string}
+        refresh_token: {type: string}
+        expires_in: {type: integer, description: Access token lifetime in seconds.}
+        user: {$ref: '#/components/schemas/User'}
+    ForgotPasswordRequest:
+      type: object
+      required: [email]
+      properties:
+        email: {type: string, format: email}
+    ResetPasswordRequest:
+      type: object
+      required: [token, new_password]
+      properties:
+        token: {type: string}
+        new_password: {type: string, minLength: 8, maxLength: 72}
+    TokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string}
+    MessageResponse:
+      type: object
+      required: [data]
+      properties:
+        data: {type: object, required: [message], properties: {message: {type: string}}}
+    UserResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/User'}}}
+    ProfileResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Profile'}}}
+    TokenPairResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TokenPair'}}}
+    RegisterRequest:
+      type: object
+      required: [email, password, full_name]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, minLength: 8, maxLength: 72}
+        full_name: {type: string}
+        phone: {type: string, nullable: true}
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string}
+        password: {type: string}
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: {type: string}
+    UpdateProfileRequest:
+      type: object
+      properties:
+        full_name: {type: string, minLength: 1, maxLength: 100}
+        phone: {type: string, maxLength: 20}
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string}
+        new_password: {type: string, minLength: 8, maxLength: 72}
+
+    CarSummary:
+      type: object
+      required: [id, slug, brand, model, year, category, transmission, seats, fuel_type, daily_rate, driver_daily_fee, thumbnail_url]
+      properties:
+        id: {type: integer, format: int64}
+        slug: {type: string}
+        brand: {type: string}
+        model: {type: string}
+        year: {type: integer}
+        category: {$ref: '#/components/schemas/CarCategory'}
+        transmission: {$ref: '#/components/schemas/Transmission'}
+        seats: {type: integer}
+        fuel_type: {$ref: '#/components/schemas/FuelType'}
+        daily_rate: {type: integer, format: int64}
+        driver_daily_fee: {type: integer, format: int64}
+        thumbnail_url: {type: string, nullable: true}
+    PublicPhoto:
+      type: object
+      required: [url, position]
+      properties:
+        url: {type: string}
+        position: {type: integer}
+    CarDetail:
+      allOf:
+        - $ref: '#/components/schemas/CarSummary'
+        - type: object
+          required: [description, photos]
+          properties:
+            description: {type: string, nullable: true}
+            photos: {type: array, items: {$ref: '#/components/schemas/PublicPhoto'}}
+    CarListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CarSummary'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    CarDetailResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CarDetail'}}}
+    UnavailableRange:
+      type: object
+      required: [start_date, end_date]
+      properties:
+        start_date: {$ref: '#/components/schemas/Date'}
+        end_date: {$ref: '#/components/schemas/Date'}
+    AvailabilityResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [car_id, unavailable]
+          properties:
+            car_id: {type: integer, format: int64}
+            unavailable: {type: array, items: {$ref: '#/components/schemas/UnavailableRange'}}
+
+    CreateBookingRequest:
+      type: object
+      required: [car_id, rental_type, start_date, end_date]
+      properties:
+        car_id: {type: integer, format: int64, minimum: 1}
+        rental_type: {$ref: '#/components/schemas/RentalType'}
+        start_date: {$ref: '#/components/schemas/Date'}
+        end_date: {$ref: '#/components/schemas/Date'}
+    Booking:
+      type: object
+      required: [id, code, status, car_id, driver_id, rental_type, start_date, end_date, days, daily_rate, driver_daily_fee, total_amount, hold_expires_at, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        code: {type: string, example: RC-20261127-X7K2AB}
+        status: {$ref: '#/components/schemas/BookingStatus'}
+        car_id: {type: integer, format: int64}
+        driver_id: {type: integer, format: int64, nullable: true}
+        rental_type: {$ref: '#/components/schemas/RentalType'}
+        start_date: {$ref: '#/components/schemas/Date'}
+        end_date: {$ref: '#/components/schemas/Date'}
+        days: {type: integer}
+        daily_rate: {type: integer, format: int64}
+        driver_daily_fee: {type: integer, format: int64}
+        total_amount: {type: integer, format: int64}
+        hold_expires_at: {type: string, format: date-time, nullable: true}
+        created_at: {type: string, format: date-time}
+    BookingResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Booking'}}}
+    CarBrief:
+      type: object
+      required: [slug, brand, model]
+      properties:
+        slug: {type: string}
+        brand: {type: string}
+        model: {type: string}
+    BookingListItem:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [car]
+          properties:
+            car: {$ref: '#/components/schemas/CarBrief'}
+    BookingListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/BookingListItem'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    PaymentBrief:
+      type: object
+      required: [order_id, status, gross_amount, refund_amount]
+      properties:
+        order_id: {type: string}
+        status: {$ref: '#/components/schemas/PaymentStatus'}
+        gross_amount: {type: integer, format: int64}
+        refund_amount: {type: integer, format: int64}
+    DriverBrief:
+      type: object
+      required: [full_name, phone]
+      properties:
+        full_name: {type: string}
+        phone: {type: string}
+    BookingEvent:
+      type: object
+      required: [from_status, to_status, note, created_at]
+      properties:
+        from_status: {type: string, nullable: true}
+        to_status: {type: string}
+        note: {type: string, nullable: true}
+        created_at: {type: string, format: date-time}
+    BookingDetail:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [car, driver, payment, events]
+          properties:
+            car: {$ref: '#/components/schemas/CarBrief'}
+            driver: {allOf: [{$ref: '#/components/schemas/DriverBrief'}], nullable: true}
+            payment: {allOf: [{$ref: '#/components/schemas/PaymentBrief'}], nullable: true}
+            events: {type: array, items: {$ref: '#/components/schemas/BookingEvent'}}
+    BookingDetailResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/BookingDetail'}}}
+    CancelResult:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [refund_amount]
+          properties:
+            refund_amount: {type: integer, format: int64}
+    CancelResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CancelResult'}}}
+    PayResult:
+      type: object
+      required: [order_id, snap_token, redirect_url, expires_at]
+      properties:
+        order_id: {type: string}
+        snap_token: {type: string}
+        redirect_url: {type: string}
+        expires_at: {type: string, format: date-time}
+    PayResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/PayResult'}}}
+    MidtransNotification:
+      type: object
+      required: [order_id, status_code, gross_amount, signature_key, transaction_status]
+      additionalProperties: true
+      properties:
+        order_id: {type: string}
+        status_code: {type: string}
+        gross_amount: {type: string, example: '1050000.00'}
+        signature_key: {type: string}
+        transaction_status: {type: string}
+        fraud_status: {type: string}
+        payment_type: {type: string}
+
+    AdminCar:
+      type: object
+      required: [id, slug, plate_number, brand, model, year, category, transmission, seats, fuel_type, daily_rate, driver_daily_fee, description, status, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        slug: {type: string}
+        plate_number: {type: string}
+        brand: {type: string}
+        model: {type: string}
+        year: {type: integer}
+        category: {$ref: '#/components/schemas/CarCategory'}
+        transmission: {$ref: '#/components/schemas/Transmission'}
+        seats: {type: integer}
+        fuel_type: {$ref: '#/components/schemas/FuelType'}
+        daily_rate: {type: integer, format: int64}
+        driver_daily_fee: {type: integer, format: int64}
+        description: {type: string, nullable: true}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    Photo:
+      type: object
+      required: [id, url, position]
+      properties:
+        id: {type: integer, format: int64}
+        url: {type: string}
+        position: {type: integer}
+    AdminCarDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminCar'
+        - type: object
+          required: [photos]
+          properties:
+            photos: {type: array, items: {$ref: '#/components/schemas/Photo'}}
+    AdminCarResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AdminCar'}}}
+    AdminCarDetailResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AdminCarDetail'}}}
+    AdminCarListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/AdminCar'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    CreateCarRequest:
+      type: object
+      required: [plate_number, brand, model, year, category, transmission, seats, fuel_type, daily_rate]
+      properties:
+        plate_number: {type: string, maxLength: 15}
+        brand: {type: string, maxLength: 60}
+        model: {type: string, maxLength: 60}
+        year: {type: integer, minimum: 1990, maximum: 2100}
+        category: {$ref: '#/components/schemas/CarCategory'}
+        transmission: {$ref: '#/components/schemas/Transmission'}
+        seats: {type: integer, minimum: 1, maximum: 20}
+        fuel_type: {$ref: '#/components/schemas/FuelType'}
+        daily_rate: {type: integer, minimum: 0, maximum: 100000000}
+        driver_daily_fee: {type: integer, minimum: 0, maximum: 100000000, default: 0}
+        description: {type: string, maxLength: 2000}
+        status: {allOf: [{$ref: '#/components/schemas/ActiveStatus'}], default: active}
+    UpdateCarRequest:
+      type: object
+      minProperties: 1
+      properties:
+        plate_number: {type: string, maxLength: 15}
+        brand: {type: string, maxLength: 60}
+        model: {type: string, maxLength: 60}
+        year: {type: integer, minimum: 1990, maximum: 2100}
+        category: {$ref: '#/components/schemas/CarCategory'}
+        transmission: {$ref: '#/components/schemas/Transmission'}
+        seats: {type: integer, minimum: 1, maximum: 20}
+        fuel_type: {$ref: '#/components/schemas/FuelType'}
+        daily_rate: {type: integer, minimum: 0, maximum: 100000000}
+        driver_daily_fee: {type: integer, minimum: 0, maximum: 100000000}
+        description: {type: string, maxLength: 2000}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+    RegisterPhotoRequest:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri, maxLength: 2048, description: An http or https URL.}
+        position: {type: integer, minimum: 0, maximum: 1000}
+    PhotoResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Photo'}}}
+    Block:
+      type: object
+      required: [id, start_date, end_date, reason, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        start_date: {$ref: '#/components/schemas/Date'}
+        end_date: {$ref: '#/components/schemas/Date'}
+        reason: {type: string, nullable: true}
+        created_at: {type: string, format: date-time}
+    BlockResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Block'}}}
+    BlockListResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Block'}}}}
+    BlockRequest:
+      type: object
+      required: [start_date, end_date]
+      properties:
+        start_date: {$ref: '#/components/schemas/Date'}
+        end_date: {$ref: '#/components/schemas/Date'}
+        reason: {type: string, maxLength: 500}
+    Driver:
+      type: object
+      required: [id, full_name, phone, license_number, status, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        full_name: {type: string}
+        phone: {type: string}
+        license_number: {type: string}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DriverResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Driver'}}}
+    DriverListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Driver'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    CreateDriverRequest:
+      type: object
+      required: [full_name, phone, license_number]
+      properties:
+        full_name: {type: string, maxLength: 100}
+        phone: {type: string, maxLength: 20}
+        license_number: {type: string, maxLength: 30}
+    UpdateDriverRequest:
+      type: object
+      minProperties: 1
+      properties:
+        full_name: {type: string, maxLength: 100}
+        phone: {type: string, maxLength: 20}
+        license_number: {type: string, maxLength: 30}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+
+    CustomerBrief:
+      type: object
+      required: [id, full_name, email, phone]
+      properties:
+        id: {type: integer, format: int64}
+        full_name: {type: string}
+        email: {type: string}
+        phone: {type: string, nullable: true}
+    AdminBookingListItem:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [car, customer, payment_status, needs_review]
+          properties:
+            car: {$ref: '#/components/schemas/CarBrief'}
+            customer: {$ref: '#/components/schemas/CustomerBrief'}
+            payment_status: {type: string, nullable: true}
+            needs_review: {type: boolean}
+    AdminBookingListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/AdminBookingListItem'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    AdminPayment:
+      type: object
+      required: [id, order_id, status, gross_amount, refund_amount, payment_type, paid_at, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        order_id: {type: string}
+        status: {$ref: '#/components/schemas/PaymentStatus'}
+        gross_amount: {type: integer, format: int64}
+        refund_amount: {type: integer, format: int64}
+        payment_type: {type: string, nullable: true}
+        paid_at: {type: string, format: date-time, nullable: true}
+        created_at: {type: string, format: date-time}
+    Handover:
+      type: object
+      required: [kind, odometer_km, fuel_level, notes, handled_by, handled_at]
+      properties:
+        kind: {type: string, enum: [pickup, return]}
+        odometer_km: {type: integer}
+        fuel_level: {type: integer, minimum: 0, maximum: 100}
+        notes: {type: string, nullable: true}
+        handled_by: {type: integer, format: int64, nullable: true}
+        handled_at: {type: string, format: date-time}
+    AdminEvent:
+      type: object
+      required: [from_status, to_status, actor_id, note, created_at]
+      properties:
+        from_status: {type: string, nullable: true}
+        to_status: {type: string}
+        actor_id: {type: integer, format: int64, nullable: true}
+        note: {type: string, nullable: true}
+        created_at: {type: string, format: date-time}
+    AdminDriver:
+      type: object
+      required: [id, full_name, phone]
+      properties:
+        id: {type: integer, format: int64}
+        full_name: {type: string}
+        phone: {type: string}
+    AdminBookingDetail:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [late_fee, cancel_reason, cancelled_by, cancelled_at, needs_review, car, customer, driver, payments, handovers, events]
+          properties:
+            late_fee: {type: integer, format: int64}
+            cancel_reason: {type: string, nullable: true}
+            cancelled_by: {type: integer, format: int64, nullable: true}
+            cancelled_at: {type: string, format: date-time, nullable: true}
+            needs_review: {type: boolean}
+            car: {$ref: '#/components/schemas/CarBrief'}
+            customer: {$ref: '#/components/schemas/CustomerBrief'}
+            driver: {allOf: [{$ref: '#/components/schemas/AdminDriver'}], nullable: true}
+            payments: {type: array, items: {$ref: '#/components/schemas/AdminPayment'}}
+            handovers: {type: array, items: {$ref: '#/components/schemas/Handover'}}
+            events: {type: array, items: {$ref: '#/components/schemas/AdminEvent'}}
+    AdminBookingDetailResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AdminBookingDetail'}}}
+    PickupRequest:
+      type: object
+      required: [odometer_km, fuel_level]
+      properties:
+        odometer_km: {type: integer, minimum: 0, maximum: 2000000}
+        fuel_level: {type: integer, minimum: 0, maximum: 100}
+        notes: {type: string, maxLength: 1000}
+    ReturnRequest:
+      type: object
+      required: [odometer_km, fuel_level]
+      properties:
+        odometer_km: {type: integer, minimum: 0, maximum: 2000000}
+        fuel_level: {type: integer, minimum: 0, maximum: 100}
+        notes: {type: string, maxLength: 1000}
+        late_days: {type: integer, minimum: 0, maximum: 365, default: 0}
+    ReturnResult:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [late_fee]
+          properties:
+            late_fee: {type: integer, format: int64}
+    ReturnResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ReturnResult'}}}
+    AdminCancelRequest:
+      type: object
+      properties:
+        reason: {type: string, maxLength: 500}
+        refund_amount: {type: integer, minimum: 0}
+    ReassignDriverRequest:
+      type: object
+      required: [driver_id]
+      properties:
+        driver_id: {type: integer, format: int64, minimum: 1}
+    RecordRefundRequest:
+      type: object
+      required: [refund_amount]
+      properties:
+        refund_amount: {type: integer, format: int64, minimum: 1}
+        note: {type: string, maxLength: 500}
+    RefundResult:
+      type: object
+      required: [payment_id, status, gross_amount, refund_amount]
+      properties:
+        payment_id: {type: integer, format: int64}
+        status: {type: string, enum: [refunded]}
+        gross_amount: {type: integer, format: int64}
+        refund_amount: {type: integer, format: int64}
+    RefundResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/RefundResult'}}}
+
+    Summary:
+      type: object
+      required: [from, to, revenue, late_fees, bookings, average_booking_value, bookings_by_status, needs_review]
+      properties:
+        from: {$ref: '#/components/schemas/Date'}
+        to: {$ref: '#/components/schemas/Date'}
+        revenue: {type: integer, format: int64}
+        late_fees: {type: integer, format: int64}
+        bookings: {type: integer}
+        average_booking_value: {type: integer, format: int64}
+        bookings_by_status:
+          type: object
+          required: [held, confirmed, picked_up, returned, completed, cancelled, expired]
+          properties:
+            held: {type: integer}
+            confirmed: {type: integer}
+            picked_up: {type: integer}
+            returned: {type: integer}
+            completed: {type: integer}
+            cancelled: {type: integer}
+            expired: {type: integer}
+        needs_review: {type: integer}
+    SummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Summary'}}}
+    RevenuePoint:
+      type: object
+      required: [period, revenue, bookings]
+      properties:
+        period: {$ref: '#/components/schemas/Date'}
+        revenue: {type: integer, format: int64}
+        bookings: {type: integer}
+    RevenueReport:
+      type: object
+      required: [from, to, group_by, points]
+      properties:
+        from: {$ref: '#/components/schemas/Date'}
+        to: {$ref: '#/components/schemas/Date'}
+        group_by: {type: string, enum: [day, week, month]}
+        points: {type: array, items: {$ref: '#/components/schemas/RevenuePoint'}}
+    RevenueResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/RevenueReport'}}}
+    CarUtilization:
+      type: object
+      required: [car_id, slug, brand, model, plate_number, status, used_days, maintenance_days, available_days, utilization_percent]
+      properties:
+        car_id: {type: integer, format: int64}
+        slug: {type: string}
+        brand: {type: string}
+        model: {type: string}
+        plate_number: {type: string}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+        used_days: {type: integer}
+        maintenance_days: {type: integer}
+        available_days: {type: integer}
+        utilization_percent: {type: number}
+    Utilization:
+      type: object
+      required: [from, to, days, fleet, cars]
+      properties:
+        from: {$ref: '#/components/schemas/Date'}
+        to: {$ref: '#/components/schemas/Date'}
+        days: {type: integer}
+        fleet:
+          type: object
+          required: [used_days, available_days, utilization_percent]
+          properties:
+            used_days: {type: integer}
+            available_days: {type: integer}
+            utilization_percent: {type: number}
+        cars: {type: array, items: {$ref: '#/components/schemas/CarUtilization'}}
+    UtilizationResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Utilization'}}}
+    TopCar:
+      type: object
+      required: [car_id, slug, brand, model, revenue, bookings, days]
+      properties:
+        car_id: {type: integer, format: int64}
+        slug: {type: string}
+        brand: {type: string}
+        model: {type: string}
+        revenue: {type: integer, format: int64}
+        bookings: {type: integer}
+        days: {type: integer}
+    TopCarsResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/TopCar'}}}}
+    RentalTypeRow:
+      type: object
+      required: [rental_type, revenue, bookings, days, average_booking_value]
+      properties:
+        rental_type: {$ref: '#/components/schemas/RentalType'}
+        revenue: {type: integer, format: int64}
+        bookings: {type: integer}
+        days: {type: integer}
+        average_booking_value: {type: integer, format: int64}
+    RentalTypeResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/RentalTypeRow'}}}}

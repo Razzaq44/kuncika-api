@@ -1,0 +1,13 @@
+DROP TABLE IF EXISTS payment_notifications;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS handovers;
+DROP TABLE IF EXISTS booking_events;
+DROP TABLE IF EXISTS bookings;
+DROP TABLE IF EXISTS driver_blocks;
+DROP TABLE IF EXISTS maintenance_blocks;
+DROP TABLE IF EXISTS drivers;
+DROP TABLE IF EXISTS car_photos;
+DROP TABLE IF EXISTS cars;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS users;
+DROP FUNCTION IF EXISTS set_updated_at();

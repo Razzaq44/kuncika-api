@@ -1,0 +1,174 @@
+package booking
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"go-rent/api/internal/platform"
+)
+
+const (
+	maxRentalDays           = 30
+	fullRefundMinDaysBefore = 3
+	partialRefundPercent    = 50
+	fullRefundPercent       = 100
+	releaseTimeout          = 15 * time.Second
+	idempotencyRetention    = 24 * time.Hour
+)
+
+type CreateInput struct {
+	CarID      int64  `json:"car_id" binding:"required,gt=0"`
+	RentalType string `json:"rental_type" binding:"required,oneof=self_drive with_driver"`
+	StartDate  string `json:"start_date" binding:"required,datetime=2006-01-02"`
+	EndDate    string `json:"end_date" binding:"required,datetime=2006-01-02"`
+}
+
+type ListQuery struct {
+	Status  *string `form:"status" binding:"omitempty,oneof=held confirmed picked_up returned completed cancelled expired"`
+	Page    int     `form:"page,default=1" binding:"gte=1"`
+	PerPage int     `form:"per_page,default=20" binding:"gte=1,lte=100"`
+}
+
+type PaymentCanceller interface {
+	CancelPending(ctx context.Context, bookingID int64)
+}
+
+type Service struct {
+	repo      *Repository
+	canceller PaymentCanceller
+}
+
+var validIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+
+var wib = time.FixedZone("WIB", 7*60*60)
+
+var (
+	errCarUnavailable    = platform.NewError(http.StatusConflict, "car_unavailable", "The car is not available on those dates")
+	errDriverUnavailable = platform.NewError(http.StatusConflict, "driver_unavailable", "No driver is free on those dates")
+	errHoldLimit         = platform.NewError(http.StatusConflict, "hold_limit_reached", "Too many unpaid bookings")
+	errInvalidState      = platform.NewError(http.StatusConflict, "invalid_state", "The booking status does not allow this action")
+	errIdempotencyReuse  = platform.NewError(http.StatusUnprocessableEntity, "idempotency_key_reuse", "This Idempotency-Key was already used with a different request")
+	errEmailNotVerified  = platform.NewError(http.StatusForbidden, "email_not_verified", "Verify your email address before booking")
+	errStarted           = platform.NewError(http.StatusConflict, "invalid_state", "The rental has already started and can no longer be cancelled by the customer")
+)
+
+func NewService(repo *Repository) *Service {
+	return &Service{repo: repo}
+}
+
+func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey string, input CreateInput) (Booking, bool, error) {
+	if idempotencyKey != "" && !validIdempotencyKey.MatchString(idempotencyKey) {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"Idempotency-Key": "must be 8 to 64 characters: letters, digits, '_' or '-'"})
+	}
+	start, err := time.Parse(time.DateOnly, input.StartDate)
+	if err != nil {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"start_date": "must be a date in YYYY-MM-DD format"})
+	}
+	end, err := time.Parse(time.DateOnly, input.EndDate)
+	if err != nil {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"end_date": "must be a date in YYYY-MM-DD format"})
+	}
+	if start.Before(todayWIB()) {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"start_date": "must not be in the past"})
+	}
+	if !end.After(start) {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"end_date": "must be after start_date"})
+	}
+	if end.Sub(start) > maxRentalDays*24*time.Hour {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"end_date": "rental length is limited to 30 days"})
+	}
+
+	created, replayed, err := s.repo.Create(ctx, CreateParams{
+		UserID:         userID,
+		CarID:          input.CarID,
+		RentalType:     input.RentalType,
+		Start:          start,
+		End:            end,
+		IdempotencyKey: idempotencyKey,
+	})
+	return created, replayed, mapError(err)
+}
+
+func (s *Service) List(ctx context.Context, userID int64, query ListQuery) ([]ListItem, int, error) {
+	items, total, err := s.repo.ListForUser(ctx, userID, query.Status, query.PerPage, (query.Page-1)*query.PerPage)
+	return items, total, mapError(err)
+}
+
+func (s *Service) Detail(ctx context.Context, id, userID int64) (Detail, error) {
+	detail, err := s.repo.FindForUser(ctx, id, userID)
+	return detail, mapError(err)
+}
+
+func (s *Service) Cancel(ctx context.Context, id, userID int64) (CancelResult, error) {
+	result, err := s.repo.Cancel(ctx, id, userID, todayWIB())
+	if err == nil {
+		s.releasePayments(ctx, id)
+	}
+	return result, mapError(err)
+}
+
+func mapError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrNotFound):
+		return platform.ErrNotFound
+	case errors.Is(err, ErrCarUnavailable):
+		return errCarUnavailable
+	case errors.Is(err, ErrDriverUnavailable):
+		return errDriverUnavailable
+	case errors.Is(err, ErrHoldLimit):
+		return errHoldLimit
+	case errors.Is(err, ErrInvalidState):
+		return errInvalidState
+	case errors.Is(err, ErrStarted):
+		return errStarted
+	case errors.Is(err, ErrIdempotencyReuse):
+		return errIdempotencyReuse
+	case errors.Is(err, ErrEmailNotVerified):
+		return errEmailNotVerified
+	}
+	return err
+}
+
+func RefundPercent(daysBeforeStart int) int {
+	switch {
+	case daysBeforeStart >= fullRefundMinDaysBefore:
+		return fullRefundPercent
+	case daysBeforeStart >= 1:
+		return partialRefundPercent
+	}
+	return 0
+}
+
+func todayWIB() time.Time {
+	return dateWIB(time.Now())
+}
+
+func dateWIB(moment time.Time) time.Time {
+	local := moment.In(wib)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func (s *Service) WithPaymentCanceller(canceller PaymentCanceller) *Service {
+	s.canceller = canceller
+	return s
+}
+
+func (s *Service) releasePayments(ctx context.Context, bookingID int64) {
+	if s.canceller == nil {
+		return
+	}
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	s.canceller.CancelPending(detached, bookingID)
+}
+
+func (s *Service) PurgeIdempotencyKeys(ctx context.Context) (int, error) {
+	return s.repo.PurgeIdempotencyKeys(ctx, idempotencyRetention)
+}

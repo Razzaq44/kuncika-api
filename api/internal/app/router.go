@@ -1,0 +1,86 @@
+package app
+
+import (
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"go-rent/api/docs"
+	"go-rent/api/internal/auth"
+	"go-rent/api/internal/booking"
+	"go-rent/api/internal/car"
+	"go-rent/api/internal/fleet"
+	"go-rent/api/internal/mailer"
+	"go-rent/api/internal/payment"
+	"go-rent/api/internal/platform"
+	"go-rent/api/internal/report"
+)
+
+const loginLockoutWindow = 15 * time.Minute
+
+func NewRouter(pool *pgxpool.Pool, config platform.Config) *gin.Engine {
+	return NewRouterWithMailer(pool, config, mailer.New(mailer.Config{
+		Host: config.SMTPHost, Port: config.SMTPPort, User: config.SMTPUser, Password: config.SMTPPassword, From: config.SMTPFrom,
+	}))
+}
+
+func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mailer.Sender) *gin.Engine {
+	platform.UseTagNames()
+
+	router := gin.New()
+	if err := router.SetTrustedProxies(config.TrustedProxies); err != nil {
+		panic(err)
+	}
+	router.HandleMethodNotAllowed = true
+	router.NoRoute(func(c *gin.Context) { platform.Fail(c, platform.ErrRouteNotFound) })
+	router.NoMethod(func(c *gin.Context) { platform.Fail(c, platform.ErrMethodNotAllowed) })
+	router.Use(
+		platform.RequestID(),
+		platform.RequestLogger(gin.DefaultWriter),
+		platform.Recovery(gin.DefaultErrorWriter),
+		platform.SecurityHeaders(),
+		platform.CORS(config.CORSAllowedOrigins),
+		platform.MaxBody(platform.MaxJSONBodyBytes),
+	)
+	router.GET("/healthz", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "ok"})
+	})
+	router.GET("/openapi.yaml", func(c *gin.Context) {
+		c.Data(200, "application/yaml; charset=utf-8", docs.Spec)
+	})
+	router.GET("/docs", func(c *gin.Context) {
+		c.Data(200, "text/html; charset=utf-8", docs.Page)
+	})
+
+	public := router.Group("/api/v1")
+	authed := public.Group("", platform.Auth(config.JWTSecret))
+
+	authLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitAuthPerMinute, time.Minute), platform.KeyByIP)
+	accountLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitAuthPerMinute, time.Minute), platform.KeyByUser)
+	writeLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitWritePerMinute, time.Minute), platform.KeyByUser)
+
+	authService := auth.NewService(auth.NewRepository(pool), config.JWTSecret, config.AccessTTL, config.RefreshTTL).WithMailer(sender, config.AppURL)
+	loginFailures := platform.NewFailureLimiter(config.LoginFailuresAllowed, loginLockoutWindow)
+	auth.NewHandler(authService, loginFailures).RegisterRoutes(public, authed, authLimit, accountLimit)
+	car.NewHandler(car.NewService(car.NewRepository(pool))).RegisterRoutes(public)
+	midtrans := payment.NewMidtransClient(config.MidtransBaseURL, config.MidtransAPIURL, config.MidtransServerKey)
+	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey)
+	payment.NewHandler(paymentService).RegisterRoutes(public, authed, writeLimit)
+
+	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService))
+	bookingHandler.RegisterRoutes(authed, writeLimit)
+	bookingHandler.RegisterAdminRoutes(authed)
+
+	fleet.NewHandler(fleet.NewService(fleet.NewRepository(pool), photoStorage(config))).RegisterRoutes(authed)
+	report.NewHandler(report.NewService(report.NewRepository(pool))).RegisterRoutes(authed)
+
+	return router
+}
+
+func photoStorage(config platform.Config) fleet.Storage {
+	if config.SupabaseURL == "" || config.SupabaseServiceKey == "" {
+		return nil
+	}
+	return fleet.NewSupabaseStorage(config.SupabaseURL, config.SupabaseServiceKey, config.SupabaseBucket)
+}

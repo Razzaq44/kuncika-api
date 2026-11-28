@@ -1,0 +1,198 @@
+package car
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Summary struct {
+	ID             int64   `json:"id"`
+	Slug           string  `json:"slug"`
+	Brand          string  `json:"brand"`
+	Model          string  `json:"model"`
+	Year           int     `json:"year"`
+	Category       string  `json:"category"`
+	Transmission   string  `json:"transmission"`
+	Seats          int     `json:"seats"`
+	FuelType       string  `json:"fuel_type"`
+	DailyRate      int64   `json:"daily_rate"`
+	DriverDailyFee int64   `json:"driver_daily_fee"`
+	ThumbnailURL   *string `json:"thumbnail_url"`
+}
+
+type Photo struct {
+	URL      string `json:"url"`
+	Position int    `json:"position"`
+}
+
+type Detail struct {
+	Summary
+	Description *string `json:"description"`
+	Photos      []Photo `json:"photos"`
+}
+
+type UnavailableRange struct {
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+}
+
+type ListFilter struct {
+	Category     *string
+	Transmission *string
+	SeatsMin     *int
+	PriceMax     *int64
+	From         *time.Time
+	To           *time.Time
+	OrderBy      string
+	Limit        int
+	Offset       int
+}
+
+type Repository struct {
+	db *pgxpool.Pool
+}
+
+const summaryColumns = `c.id, c.slug, c.brand, c.model, c.year, c.category, c.transmission,
+	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee,
+	(SELECT p.url FROM car_photos p WHERE p.car_id = c.id ORDER BY p.position, p.id LIMIT 1)`
+
+const blockingBookings = `(b.status IN ('confirmed', 'picked_up')
+	OR (b.status = 'held' AND b.hold_expires_at > now()))`
+
+const listWhere = `c.status = 'active'
+	AND ($1::text IS NULL OR c.category = $1)
+	AND ($2::text IS NULL OR c.transmission = $2)
+	AND ($3::int IS NULL OR c.seats >= $3)
+	AND ($4::bigint IS NULL OR c.daily_rate <= $4)
+	AND ($5::date IS NULL OR (
+	    NOT EXISTS (
+	        SELECT 1 FROM bookings b
+	        WHERE b.car_id = c.id AND b.period && daterange($5::date, $6::date, '[)')
+	          AND ` + blockingBookings + `)
+	    AND NOT EXISTS (
+	        SELECT 1 FROM maintenance_blocks m
+	        WHERE m.car_id = c.id AND m.period && daterange($5::date, $6::date, '[)'))))`
+
+func NewRepository(db *pgxpool.Pool) *Repository {
+	return &Repository{db: db}
+}
+
+func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, int, error) {
+	rows, err := r.db.Query(ctx,
+		`SELECT `+summaryColumns+`, count(*) OVER()
+		 FROM cars c
+		 WHERE `+listWhere+`
+		 ORDER BY `+filter.OrderBy+`
+		 LIMIT $7 OFFSET $8`,
+		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax,
+		filter.From, filter.To, filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	cars := []Summary{}
+	total := 0
+	for rows.Next() {
+		var car Summary
+		if err := rows.Scan(&car.ID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
+			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
+			&car.ThumbnailURL, &total); err != nil {
+			return nil, 0, err
+		}
+		cars = append(cars, car)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(cars) == 0 && filter.Offset > 0 {
+		total, err = r.countList(ctx, filter)
+	}
+	return cars, total, err
+}
+
+func (r *Repository) FindBySlug(ctx context.Context, slug string) (Detail, error) {
+	var car Detail
+	err := r.db.QueryRow(ctx,
+		`SELECT `+summaryColumns+`, c.description
+		 FROM cars c WHERE c.slug = $1 AND c.status = 'active'`, slug).
+		Scan(&car.ID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
+			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
+			&car.ThumbnailURL, &car.Description)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Detail{}, ErrNotFound
+	}
+	if err != nil {
+		return Detail{}, err
+	}
+
+	rows, err := r.db.Query(ctx,
+		`SELECT url, position FROM car_photos WHERE car_id = $1 ORDER BY position, id`, car.ID)
+	if err != nil {
+		return Detail{}, err
+	}
+	defer rows.Close()
+
+	car.Photos = []Photo{}
+	for rows.Next() {
+		var photo Photo
+		if err := rows.Scan(&photo.URL, &photo.Position); err != nil {
+			return Detail{}, err
+		}
+		car.Photos = append(car.Photos, photo)
+	}
+	return car, rows.Err()
+}
+
+func (r *Repository) FindIDBySlug(ctx context.Context, slug string) (int64, error) {
+	var id int64
+	err := r.db.QueryRow(ctx,
+		`SELECT id FROM cars WHERE slug = $1 AND status = 'active'`, slug).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return id, err
+}
+
+func (r *Repository) Unavailable(ctx context.Context, carID int64, from, to time.Time) ([]UnavailableRange, error) {
+	rows, err := r.db.Query(ctx,
+		`SELECT lower(b.period), upper(b.period) FROM bookings b
+		 WHERE b.car_id = $1 AND b.period && daterange($2::date, $3::date, '[)')
+		   AND `+blockingBookings+`
+		 UNION ALL
+		 SELECT lower(m.period), upper(m.period) FROM maintenance_blocks m
+		 WHERE m.car_id = $1 AND m.period && daterange($2::date, $3::date, '[)')
+		 ORDER BY 1`, carID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ranges := []UnavailableRange{}
+	for rows.Next() {
+		var start, end time.Time
+		if err := rows.Scan(&start, &end); err != nil {
+			return nil, err
+		}
+		ranges = append(ranges, UnavailableRange{
+			StartDate: start.Format(time.DateOnly),
+			EndDate:   end.Format(time.DateOnly),
+		})
+	}
+	return ranges, rows.Err()
+}
+
+func (r *Repository) countList(ctx context.Context, filter ListFilter) (int, error) {
+	var total int
+	err := r.db.QueryRow(ctx,
+		`SELECT count(*) FROM cars c WHERE `+listWhere,
+		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax,
+		filter.From, filter.To).Scan(&total)
+	return total, err
+}

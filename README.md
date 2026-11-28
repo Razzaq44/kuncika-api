@@ -1,0 +1,147 @@
+# Rent-car
+
+A car-rental backend written in Go (Gin + pgx + PostgreSQL), built as a portfolio project. One API serves three
+kinds of clients: customers (storefront), admins (back office) and management (reports). Frontends are not built yet.
+
+The whole HTTP surface is described in [`api/docs/openapi.yaml`](api/docs/openapi.yaml). A running server serves an
+interactive reference (Stoplight Elements, with a working "Try it" panel) at `GET /docs` and the raw spec at
+`GET /openapi.yaml`. The page loads its viewer script from unpkg, so it needs internet access in the browser.
+
+## What it does
+
+- **Catalog:** browse cars, filter by category, seats, price and availability for a date range, see unavailable dates.
+- **Booking:** hold a car for 15 minutes (self-drive or with a driver), pay through Midtrans Snap, cancel with a
+  refund rule, see history.
+- **Back office:** manage cars (photos upload to Supabase Storage), drivers, maintenance and driver leave, run the
+  rental (pickup, return with late fee, complete), cancel, reassign drivers, record manual refunds.
+- **Reports:** revenue per day, week or month, fleet utilisation, top cars, self-drive versus with-driver.
+- **Accounts:** register, login, refresh, logout, profile, change password, forgot and reset password and email verification by SMTP. Staff accounts are created from the CLI and start verified.
+
+## Design in brief
+
+**Double-booking is prevented by the database, not by application checks.** `bookings` has PostgreSQL exclusion
+constraints on `(car_id, period)` and `(driver_id, period)` where `status IN ('held','confirmed','picked_up')`, with
+`period` a half-open `daterange`. Services add row locks (`SELECT ... FOR UPDATE` on user, then car) for the rules a
+constraint cannot express (hold limit, maintenance and driver leave). The lock order is always user, car or booking,
+then payment, so concurrent requests cannot deadlock.
+
+**Holds expire lazily and by sweeper.** A booking is `held` for 15 minutes. Expired holds are marked `expired`
+inside the booking transaction before inserting, and by a background sweeper every minute.
+
+```
+held ──pay──▶ confirmed ──pickup──▶ picked_up ──return──▶ returned ──▶ completed
+  │               │
+  ├─ expire       └─ cancel ──▶ cancelled
+  └─ cancel ──▶ cancelled
+```
+
+**Payments (Midtrans Snap).** `POST /bookings/{id}/pay` creates a transaction whose amount comes from the booking and
+whose expiry equals the remaining hold. The webhook `POST /webhooks/midtrans` verifies the SHA512 signature,
+confirms a transition to *paid* with the Midtrans status API, ignores duplicates, never moves a payment backwards and
+handles late payments: a payment after the hold lapsed re-confirms the booking if the schedule is still free,
+otherwise the booking stays `expired`, the payment stays `paid` and the booking shows up in the admin review queue
+(`GET /admin/bookings?review=true`) until an admin records a manual refund. Cancelling a booking cancels its pending
+Midtrans transactions.
+
+**Permissions, not roles.** Every route is guarded by one permission (`booking.cancel`, `report.revenue.read`, ...).
+Roles (`customer`, `admin`, `management`) are just sets of permissions in `internal/platform/permission.go`. JWTs
+carry only the role; `GET /me` returns the permissions for the UI.
+
+**Hardening.** JSON bodies are capped at 1 MiB (`413 payload_too_large`; photo uploads have their own 5 MB cap). Unknown
+routes, wrong methods and panics answer in the same JSON error format. Every response carries `X-Request-ID` and security
+headers (`nosniff`, CSP for `/api/`, HSTS over HTTPS). The access log has one line per request and never contains query
+strings or bodies, so search terms and emails do not end up in logs.
+
+**Email.** `internal/mailer` is a small `Sender` interface with an SMTP implementation (STARTTLS when the server offers it, optional login, timeouts, header-injection checks). Emails are sent in the background so a slow mail server never slows a request, and a mail failure never fails the request that caused it. Password reset and email verification use random single-use tokens that are stored hashed (reset links last 1 hour, verification links 24 hours, at most one email per minute per account). `POST /auth/forgot-password` answers the same way for unknown addresses, and a successful reset signs every session out. Verification is recorded and shown in `/me` (`email_verified`) and is required to create a booking (`403 email_not_verified`); everything else works unverified. Other notifications (booking confirmed, refund recorded) can reuse the same `Sender`.
+
+**Safe retries.** `POST /bookings` accepts an `Idempotency-Key` header. Repeating a request with the same key returns the original booking (`Idempotent-Replayed: true`) instead of creating a second one, even when the retries run in parallel; reusing a key for a different request answers `422`. Keys are per customer and purged after 24 hours. Failed attempts are not remembered, so a retry after the conflict is gone works.
+
+**Brute-force protection.** Besides the per-IP limit, a login that fails `LOGIN_FAILURES_ALLOWED` times (default 5) for the same email is locked for 15 minutes (`429` with `Retry-After`); a successful login resets the count.
+
+**Money** is an integer number of rupiah. **Dates** are half-open and rentals are counted in WIB.
+
+## Layout
+
+```
+api/
+  cmd/api            HTTP server (graceful shutdown, hold sweeper)
+  cmd/migrate        up / down for api/migrations
+  cmd/createuser     create an admin or management user
+  docs/              openapi.yaml, embedded and served by the API
+  internal/
+    app/             router, server lifecycle, integration tests
+    platform/        config, errors, JWT, permissions, CORS, rate limiting
+    auth/ car/ booking/ payment/ fleet/ report/     handler -> service -> repository
+  migrations/        plain SQL, no ORM
+```
+
+Each feature package follows `handler.go` (HTTP), `service.go` (rules, validation) and `repository.go` (hand-written
+SQL with pgx).
+
+## Running it
+
+Requirements: Go, PostgreSQL 14 or newer with the `btree_gist` extension.
+
+```bash
+cd api
+cp .env.example .env            # then fill DATABASE_URL and JWT_SECRET
+go run ./cmd/migrate up
+go run ./cmd/createuser -email admin@example.com -name "Admin" -role admin   # prints a generated password once
+go run ./cmd/api
+```
+
+Configuration lives in `api/.env.example`. Notable settings:
+
+| Variable | Purpose |
+|---|---|
+| `MIDTRANS_SERVER_KEY`, `MIDTRANS_SIGNATURE_KEY` | Snap calls and webhook verification. Midtrans documents a separate signature secret since October 2026; it equals the server key for older merchants. Check both in the dashboard. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_BUCKET` | Photo uploads. Without them uploads answer 503 and registering a photo URL still works. |
+| `CORS_ALLOWED_ORIGINS` | Exact browser origins allowed to call the API. Empty allows none. |
+| `TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Empty trusts none. |
+| `JWT_SECRET` | At least 32 characters; the placeholder from `.env.example` is rejected. |
+| `GIN_MODE` | Defaults to `release`; set `debug` for route logging. |
+| `HTTP_READ_TIMEOUT_SECONDS`, `HTTP_WRITE_TIMEOUT_SECONDS`, `LOGIN_FAILURES_ALLOWED` | Server timeouts (30 and 90 seconds) and failed logins allowed per email (5). |
+| `APP_URL` | Frontend base URL used in emailed links (`APP_URL/reset-password?token=...`, `/verify-email?token=...`). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Outgoing mail. Empty `SMTP_HOST` disables sending (requests still succeed). Port 587 with STARTTLS or a plain local server such as Mailpit on 1025; implicit TLS on port 465 is not supported. |
+| `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_WRITE_PER_MINUTE` | Per IP for login, register and refresh; per user for booking, payment, profile and password changes. |
+
+### Docker
+
+```bash
+JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
+```
+
+Starts PostgreSQL, applies the migrations and serves the API on port 8080. `docker compose run --rm api createuser -email admin@example.com -name Admin -role admin` creates a staff account.
+
+### Migrations
+
+`000001_init` is frozen: a test checks its checksum. Every schema change goes into a new numbered migration (`000002` onwards), and a test migrates all the way up and down twice.
+
+## Tests
+
+```bash
+# a PostgreSQL server must be running; set TEST_ADMIN_DATABASE_URL if it is not on localhost:54330
+cd api && go test ./...
+```
+
+Integration tests create a throwaway database from the migrations and drive the real router, with fake Midtrans and
+Supabase servers. Notable properties:
+
+- Every response in every integration test is **validated against `openapi.yaml`**, so the spec cannot drift from the
+  behaviour, and a test asserts the spec and the registered routes are the same set.
+- A spec-driven matrix checks that each operation's `x-permission` matches what the middleware enforces for every role.
+- Concurrency tests race bookings, drivers, holds, cancellations, webhooks and maintenance and assert the invariants
+  (no overlapping active bookings, one refund, one confirmation).
+- Constraints are tested in SQL directly, apart from the HTTP layer.
+
+## Known limits
+
+- **Email is only tested against a fake SMTP server,** not a real provider. Mail is fire-and-forget: there is no retry queue, so an email lost to an SMTP outage is not resent (the user can ask again).
+- **Refunds are recorded, not paid.** The refund amount and rule are applied in the database; the money is returned
+  manually and recorded with `POST /admin/bookings/{id}/refund`.
+- **Not exercised against real services.** Midtrans and Supabase are tested against fakes that follow their
+  documentation. The Supabase object delete call is the part least verified.
+- **Rate limiting is in memory** and per instance; behind several instances use a shared store.
+- **Utilisation reports scan per day,** which is fine for dozens of cars; a large fleet needs an index or summary table.
+- **Docker and CI files are untested here.** The Dockerfile, `docker-compose.yml` and the GitHub Actions workflow (which also runs `-race` and `govulncheck`) were written and YAML-checked but never run on this machine.
+- Frontends (storefront, back office, dashboard) are not built.
