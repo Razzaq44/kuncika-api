@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"go-rent/api/internal/commission"
 )
 
 var (
@@ -562,8 +564,10 @@ func latestPaidPayment(ctx context.Context, tx pgx.Tx, bookingID int64) (int64, 
 }
 
 func markRefunded(ctx context.Context, tx pgx.Tx, paymentID, refund int64) error {
-	_, err := tx.Exec(ctx, `UPDATE payments SET status = 'refunded', refund_amount = $2 WHERE id = $1`, paymentID, refund)
-	return err
+	if _, err := tx.Exec(ctx, `UPDATE payments SET status = 'refunded', refund_amount = $2 WHERE id = $1`, paymentID, refund); err != nil {
+		return err
+	}
+	return commission.Reverse(ctx, tx, paymentID, refund)
 }
 
 func insertHandover(ctx context.Context, tx pgx.Tx, bookingID int64, kind string, adminID int64, params HandoverParams) error {

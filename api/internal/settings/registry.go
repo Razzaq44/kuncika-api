@@ -11,6 +11,8 @@ const (
 	KeyFullRefundMinDays    = "refund.full_min_days_before"
 	KeyFullRefundPercent    = "refund.full_percent"
 	KeyPartialRefundPercent = "refund.partial_percent"
+	KeyCommissionRateBps    = "commission.rate_bps"
+	KeyCommissionFlatFee    = "commission.flat_fee"
 )
 
 type Definition struct {
@@ -32,6 +34,8 @@ var definitions = []Definition{
 	{KeyFullRefundMinDays, 3, 1, 365, "A cancellation at least this many days before the start gets the full refund percent"},
 	{KeyFullRefundPercent, 100, 0, 100, "Refund percent for a cancellation made early enough"},
 	{KeyPartialRefundPercent, 50, 0, 100, "Refund percent for a later cancellation, until the day before the start; it cannot exceed the full refund percent"},
+	{KeyCommissionRateBps, 0, 0, 10000, "Platform commission on each payment received, in basis points (100 = 1%)"},
+	{KeyCommissionFlatFee, 0, 0, 1000000000, "Flat platform commission added to each payment received, in rupiah; the commission never exceeds the payment"},
 }
 
 func Definitions() []Definition {

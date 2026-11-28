@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     REST API for a car-rental business with three kinds of clients: customers (storefront),
-    admins (back office), management (reports) and a superadmin (business settings).
+    admins (back office), management (reports) and a superadmin (business settings and commission).
 
     **Conventions**
     - Successful responses wrap the payload in `{"data": ...}`; lists add `{"meta": {page, per_page, total}}`.
@@ -37,6 +37,7 @@ tags:
   - name: Admin bookings
   - name: Reports
   - name: Settings
+  - name: Commission
 paths:
   /cars:
     get:
@@ -811,6 +812,43 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /commission/summary:
+    get:
+      tags: [Commission]
+      summary: Platform commission for a period
+      description: |
+        The commission ledger records an `accrual` when a payment is received and a `reversal` when that payment is
+        refunded (in proportion to the refund). The commission of a payment is
+        `floor(amount * commission.rate_bps / 10000) + commission.flat_fee`, never more than the payment itself, using the
+        settings in force when the payment arrived. The base is the amount paid, which is the rental total including the
+        driver fee and excluding late fees. With both settings at their default of 0 nothing is recorded.
+        Entries are counted by the WIB date they were recorded; `to` is exclusive and the range is limited to 366 days.
+        `commission_amount` is what is owed (accruals minus reversals) and `operator_amount` what the partner keeps.
+      x-permission: commission.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Totals for the period, content: {application/json: {schema: {$ref: '#/components/schemas/CommissionSummaryResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /commission/entries:
+    get:
+      tags: [Commission]
+      summary: The ledger lines behind the commission summary
+      description: Oldest first. Reversals carry negative amounts. Same period rules as the summary.
+      x-permission: commission.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/From'}
+        - {$ref: '#/components/parameters/To'}
+        - {$ref: '#/components/parameters/Page'}
+        - {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200': {description: Ledger entries, content: {application/json: {schema: {$ref: '#/components/schemas/CommissionEntryListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 
 components:
   securitySchemes:
@@ -1445,6 +1483,39 @@ components:
           minProperties: 1
           additionalProperties: {type: integer}
           example: {booking.max_rental_days: 14}
+    CommissionSummary:
+      type: object
+      required: [from, to, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries]
+      properties:
+        from: {$ref: '#/components/schemas/Date'}
+        to: {$ref: '#/components/schemas/Date'}
+        base_amount: {type: integer, format: int64, description: Payments received minus amounts refunded}
+        commission_amount: {type: integer, format: int64, description: Accrued minus reversed commission}
+        operator_amount: {type: integer, format: int64, description: base_amount minus commission_amount}
+        accrued_commission: {type: integer, format: int64}
+        reversed_commission: {type: integer, format: int64}
+        entries: {type: integer}
+    CommissionSummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CommissionSummary'}}}
+    CommissionEntry:
+      type: object
+      required: [id, booking_id, booking_code, kind, base_amount, commission_amount, operator_amount, rate_bps, flat_fee, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        booking_id: {type: string, format: uuid}
+        booking_code: {type: string}
+        kind: {type: string, enum: [accrual, reversal]}
+        base_amount: {type: integer, format: int64}
+        commission_amount: {type: integer, format: int64}
+        operator_amount: {type: integer, format: int64}
+        rate_bps: {type: integer, description: The commission.rate_bps setting when the payment arrived}
+        flat_fee: {type: integer, format: int64, description: The commission.flat_fee setting when the payment arrived}
+        created_at: {type: string, format: date-time}
+    CommissionEntryListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CommissionEntry'}}
+        meta: {$ref: '#/components/schemas/Meta'}
     SummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Summary'}}}
     RevenuePoint:
       type: object

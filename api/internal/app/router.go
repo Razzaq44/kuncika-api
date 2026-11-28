@@ -10,6 +10,7 @@ import (
 	"go-rent/api/internal/auth"
 	"go-rent/api/internal/booking"
 	"go-rent/api/internal/car"
+	"go-rent/api/internal/commission"
 	"go-rent/api/internal/fleet"
 	"go-rent/api/internal/mailer"
 	"go-rent/api/internal/notify"
@@ -69,11 +70,13 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	car.NewHandler(car.NewService(car.NewRepository(pool))).RegisterRoutes(public)
 	notifier := notify.New(pool, sender)
 	midtrans := payment.NewMidtransClient(config.MidtransBaseURL, config.MidtransAPIURL, config.MidtransServerKey)
-	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey).WithNotifier(notifier)
+	settingsService := settings.NewService(settings.NewRepository(pool))
+	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey).
+		WithNotifier(notifier).WithCommission(commissionRules{settings: settingsService})
 	payment.NewHandler(paymentService).RegisterRoutes(public, authed, writeLimit)
 
-	settingsService := settings.NewService(settings.NewRepository(pool))
 	settings.NewHandler(settingsService).RegisterRoutes(authed, writeLimit)
+	commission.NewHandler(commission.NewService(commission.NewRepository(pool))).RegisterRoutes(authed)
 
 	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService).WithNotifier(notifier).WithRules(bookingRules{settings: settingsService}))
 	bookingHandler.RegisterRoutes(authed, writeLimit)

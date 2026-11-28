@@ -49,6 +49,8 @@ carry only the role; `GET /me` returns the permissions for the UI.
 
 **Settings.** Business rules that differ between deployments (longest rental, hold minutes, refund days and percentages) are not constants: `internal/settings` holds a typed registry with a default, a range and a description for each key, and only the `superadmin` role (permission `settings.manage`) can read or change them through `GET` and `PUT /settings`. A change is applied all together or not at all, validated per key and as a combination (partial refund never above the full refund), serialised with an advisory lock, recorded in `settings_audit` with who changed what from which value, and used by the next request without a restart. Only overrides are stored, so a deployment that never changes anything behaves exactly like the defaults, and a setting that is set to its default is not stored. The superadmin account is created only from the CLI (`createuser -role superadmin`), never through the API, and it cannot use the back office or the reports. Code never branches on which partner a deployment belongs to; a difference becomes a setting here.
 
+**Commission.** For the platform owner's cut, `commission.rate_bps` (basis points, 100 = 1%) and `commission.flat_fee` (rupiah) are settings, both 0 by default, so nothing is recorded until the superadmin sets them. `internal/commission` keeps an append-only ledger (`commission_entries`): an `accrual` is written in the same transaction that marks a payment paid, and a `reversal` in the same transaction that refunds it, in proportion to the refund (a full refund reverses the whole commission, rounded down otherwise). The commission of a payment is `floor(amount * rate_bps / 10000) + flat_fee`, never more than the payment, and the rate in force is stored on the entry, so changing a setting never rewrites history. The base is the amount paid (rental total including the driver fee, without late fees). At most one accrual and one reversal exist per payment, enforced by the database together with sign and size checks. `GET /commission/summary` and `GET /commission/entries` (superadmin only, WIB dates, `to` exclusive, at most 366 days) give the totals and the lines behind them, so a billing service can pull them per period.
+
 **Hardening.** JSON bodies are capped at 1 MiB (`413 payload_too_large`; photo uploads have their own 5 MB cap). Unknown
 routes, wrong methods and panics answer in the same JSON error format. Every response carries `X-Request-ID` and security
 headers (`nosniff`, CSP for `/api/`, HSTS over HTTPS). The access log has one line per request and never contains query
@@ -77,6 +79,7 @@ api/
     platform/        config, errors, JWT, permissions, CORS, rate limiting
     mailer/ notify/  SMTP sender; booking confirmation and cancellation emails
     settings/        business settings only the superadmin can change
+    commission/      commission ledger and its superadmin-only reports
     auth/ car/ booking/ payment/ fleet/ report/     handler -> service -> repository
   migrations/        plain SQL, no ORM
 ```
@@ -140,11 +143,12 @@ Supabase servers. Notable properties:
 - Concurrency tests race bookings, drivers, holds, cancellations, webhooks and maintenance and assert the invariants
   (no overlapping active bookings, one refund, one confirmation).
 - Constraints are tested in SQL directly, apart from the HTTP layer.
+- The suite sets `Config.BcryptCost` to the cheapest cost, because hashing a password for every test user was about half of the run time (from about 142 s to 75 s). Production never sets it and always uses bcrypt's default; a test pins that.
 
 ## Known limits
 
-- The suite sets `Config.BcryptCost` to the cheapest cost, because hashing a password for every test user was about half of the run time (from about 142 s to 75 s). Production never sets it and always uses bcrypt's default; a test pins that.
 - **Email is only tested against a fake SMTP server,** not a real provider. Mail is fire-and-forget: there is no retry queue, so an email lost to an SMTP outage is not resent (the user can ask again).
+- **Commission is recorded, not billed.** The ledger and reports exist; invoicing a partner and collecting the commission is outside this API. Only the superadmin account can read it, so an automated billing job needs its own login for now.
 - **Refunds are recorded, not paid.** The refund amount and rule are applied in the database; the money is returned
   manually and recorded with `POST /admin/bookings/{id}/refund`.
 - **Not exercised against real services.** Midtrans and Supabase are tested against fakes that follow their

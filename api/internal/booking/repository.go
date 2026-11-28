@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"go-rent/api/internal/commission"
 )
 
 const (
@@ -435,7 +437,10 @@ func refundPaidPayment(ctx context.Context, tx pgx.Tx, bookingID int64, percent 
 	refund := gross * int64(percent) / 100
 	_, err = tx.Exec(ctx,
 		`UPDATE payments SET status = 'refunded', refund_amount = $2 WHERE id = $1`, paymentID, refund)
-	return refund, err
+	if err != nil {
+		return 0, err
+	}
+	return refund, commission.Reverse(ctx, tx, paymentID, refund)
 }
 
 func mapExclusionError(err error) error {

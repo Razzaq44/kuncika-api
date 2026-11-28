@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go-rent/api/internal/booking"
+	"go-rent/api/internal/commission"
 	"go-rent/api/internal/settings"
 )
 
@@ -22,5 +23,20 @@ func (b bookingRules) BookingRules(ctx context.Context) (booking.Rules, error) {
 		FullRefundMinDays:    values[settings.KeyFullRefundMinDays],
 		FullRefundPercent:    values[settings.KeyFullRefundPercent],
 		PartialRefundPercent: values[settings.KeyPartialRefundPercent],
+	}, nil
+}
+
+type commissionRules struct {
+	settings *settings.Service
+}
+
+func (c commissionRules) CommissionRule(ctx context.Context) (commission.Rule, error) {
+	values, err := c.settings.Values(ctx)
+	if err != nil {
+		return commission.Rule{}, err
+	}
+	return commission.Rule{
+		RateBps: values[settings.KeyCommissionRateBps],
+		FlatFee: int64(values[settings.KeyCommissionFlatFee]),
 	}, nil
 }

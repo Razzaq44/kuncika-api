@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go-rent/api/internal/commission"
 	"go-rent/api/internal/platform"
 )
 
@@ -34,8 +35,13 @@ type Notifier interface {
 	BookingConfirmed(ctx context.Context, bookingID int64)
 }
 
+type CommissionSource interface {
+	CommissionRule(ctx context.Context) (commission.Rule, error)
+}
+
 type Service struct {
 	notifier     Notifier
+	commission   CommissionSource
 	repo         *Repository
 	snap         SnapClient
 	core         CoreClient
@@ -80,7 +86,14 @@ func (s *Service) HandleNotification(ctx context.Context, raw []byte) error {
 			target = ""
 		}
 	}
-	confirmedID, err := s.repo.Apply(ctx, notification, raw, target)
+	var rule commission.Rule
+	if target == "paid" && s.commission != nil {
+		var err error
+		if rule, err = s.commission.CommissionRule(ctx); err != nil {
+			return err
+		}
+	}
+	confirmedID, err := s.repo.Apply(ctx, notification, raw, target, rule)
 	if err == nil && confirmedID != 0 && s.notifier != nil {
 		s.notifier.BookingConfirmed(ctx, confirmedID)
 	}
@@ -208,5 +221,10 @@ func computeSignature(notification Notification, key string) string {
 
 func (s *Service) WithNotifier(notifier Notifier) *Service {
 	s.notifier = notifier
+	return s
+}
+
+func (s *Service) WithCommission(source CommissionSource) *Service {
+	s.commission = source
 	return s
 }

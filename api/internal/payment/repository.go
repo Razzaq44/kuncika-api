@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"go-rent/api/internal/commission"
 )
 
 const minExpiryMinutes = 1
@@ -132,7 +134,7 @@ func (r *Repository) Pay(ctx context.Context, bookingPublicID string, userID int
 	return result, tx.Commit(ctx)
 }
 
-func (r *Repository) Apply(ctx context.Context, notification Notification, raw []byte, target string) (int64, error) {
+func (r *Repository) Apply(ctx context.Context, notification Notification, raw []byte, target string, rule commission.Rule) (int64, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -191,6 +193,9 @@ func (r *Repository) Apply(ctx context.Context, notification Notification, raw [
 	}
 	var confirmedID int64
 	if target == "paid" {
+		if err := commission.Accrue(ctx, tx, paymentID, rule); err != nil {
+			return 0, err
+		}
 		confirmed, err := confirmBooking(ctx, tx, bookingID)
 		if err != nil {
 			return 0, err

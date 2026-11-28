@@ -70,13 +70,15 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 
 	r := call(t, "GET", settingsPath, token, nil)
 	expectStatus(t, r, 200)
-	eq(t, r.length("data"), 5, "number of settings")
+	eq(t, r.length("data"), 7, "number of settings")
 	want := map[string][4]int64{
 		"booking.max_rental_days":     {30, 30, 1, 365},
 		"booking.hold_minutes":        {15, 15, 1, 1440},
 		"refund.full_min_days_before": {3, 3, 1, 365},
 		"refund.full_percent":         {100, 100, 0, 100},
 		"refund.partial_percent":      {50, 50, 0, 100},
+		"commission.rate_bps":         {0, 0, 0, 10000},
+		"commission.flat_fee":         {0, 0, 0, 1000000000},
 	}
 	for index := 0; index < r.length("data"); index++ {
 		key := r.str("data", index, "key")
@@ -131,11 +133,11 @@ func TestSettingsUpdate(t *testing.T) {
 	t.Run("the boundaries are allowed", func(t *testing.T) {
 		expectStatus(t, setSetting(t, token, map[string]any{
 			"booking.max_rental_days": 365, "booking.hold_minutes": 1440, "refund.full_min_days_before": 1,
-			"refund.full_percent": 0, "refund.partial_percent": 0,
+			"refund.full_percent": 0, "refund.partial_percent": 0, "commission.rate_bps": 10000, "commission.flat_fee": 1000000000,
 		}), 200)
 		expectStatus(t, setSetting(t, token, map[string]any{
 			"booking.max_rental_days": 1, "booking.hold_minutes": 1, "refund.full_min_days_before": 365,
-			"refund.full_percent": 100, "refund.partial_percent": 100,
+			"refund.full_percent": 100, "refund.partial_percent": 100, "commission.rate_bps": 0, "commission.flat_fee": 0,
 		}), 200)
 	})
 }
@@ -151,6 +153,10 @@ func TestSettingsRejectInvalidInput(t *testing.T) {
 		"percent above 100":              {"refund.full_percent": 101},
 		"hold of zero minutes":           {"booking.hold_minutes": 0},
 		"hold longer than a day":         {"booking.hold_minutes": 1441},
+		"commission above 100 percent":   {"commission.rate_bps": 10001},
+		"negative commission rate":       {"commission.rate_bps": -1},
+		"negative flat fee":              {"commission.flat_fee": -1},
+		"flat fee above the maximum":     {"commission.flat_fee": 1000000001},
 		"partial above full":             {"refund.full_percent": 40, "refund.partial_percent": 60},
 		"partial above the default full": {"refund.partial_percent": 101},
 	}
