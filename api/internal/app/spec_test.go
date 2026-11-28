@@ -138,8 +138,8 @@ func TestOpenAPIMatchesTheRegisteredRoutes(t *testing.T) {
 	if len(ghosts) > 0 {
 		t.Errorf("operations in the spec that the router does not serve:\n  %s", strings.Join(ghosts, "\n  "))
 	}
-	if len(registered) != 52 {
-		t.Errorf("expected 52 API routes, found %d; update this guard when the API changes on purpose", len(registered))
+	if len(registered) != 59 {
+		t.Errorf("expected 59 API routes, found %d; update this guard when the API changes on purpose", len(registered))
 	}
 }
 

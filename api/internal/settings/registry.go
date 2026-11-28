@@ -19,6 +19,7 @@ const (
 	KeyPartialRefundPercent = "refund.partial_percent"
 	KeyCommissionRateBps    = "commission.rate_bps"
 	KeyCommissionFlatFee    = "commission.flat_fee"
+	KeyCommissionDueDays    = "commission.due_days"
 	KeyEmailFooter          = "email.footer"
 )
 
@@ -61,6 +62,7 @@ var definitions = []Definition{
 	integer(KeyPartialRefundPercent, 50, 0, 100, "Refund percent for a later cancellation, until the day before the start; it cannot exceed the full refund percent"),
 	integer(KeyCommissionRateBps, 0, 0, 10000, "Platform commission on each payment received, in basis points (100 = 1%)"),
 	integer(KeyCommissionFlatFee, 0, 0, 1000000000, "Flat platform commission added to each payment received, in rupiah; the commission never exceeds the payment"),
+	integer(KeyCommissionDueDays, 14, 0, 365, "Days after a commission statement is issued that it falls due; 0 means due on the day it is issued"),
 	text(KeyEmailFooter, "", 200, `^[^\x00-\x1f\x7f]*$`, "One line added at the end of every email the API sends, such as the partner's name and address; empty adds nothing"),
 }
 

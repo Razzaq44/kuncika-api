@@ -71,7 +71,7 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 
 	r := call(t, "GET", settingsPath, token, nil)
 	expectStatus(t, r, 200)
-	eq(t, r.length("data"), 9, "number of settings")
+	eq(t, r.length("data"), 10, "number of settings")
 	integers := map[string][4]int64{
 		"booking.max_rental_days":     {30, 30, 1, 365},
 		"booking.hold_minutes":        {15, 15, 1, 1440},
@@ -80,6 +80,7 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 		"refund.partial_percent":      {50, 50, 0, 100},
 		"commission.rate_bps":         {0, 0, 0, 10000},
 		"commission.flat_fee":         {0, 0, 0, 1000000000},
+		"commission.due_days":         {14, 14, 0, 365},
 	}
 	texts := map[string]struct {
 		value     string

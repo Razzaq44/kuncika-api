@@ -851,6 +851,126 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
 
+  /commission/statements/preview:
+    get:
+      tags: [Commission]
+      summary: What issuing a statement up to a date would bill
+      description: |
+        Totals of the commission that no statement has billed yet and that was recorded before `period_end` (a WIB date,
+        exclusive, not in the future). Nothing is changed. `period_start` is the date of the oldest such entry, or null
+        when there is nothing to bill.
+      x-permission: commission.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: period_end, in: query, required: true, schema: {type: string, format: date}}
+      responses:
+        '200': {description: The totals, content: {application/json: {schema: {$ref: '#/components/schemas/StatementPreviewResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /commission/statements:
+    get:
+      tags: [Commission]
+      summary: Commission statements, newest first
+      x-permission: commission.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [issued, paid, void]}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Statements, content: {application/json: {schema: {$ref: '#/components/schemas/StatementListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Commission]
+      summary: Issue a statement for the commission not billed yet
+      description: |
+        Bills every ledger entry that no statement has billed and that was recorded before `period_end` (a WIB date,
+        exclusive, not in the future), so each entry is billed exactly once. Entries recorded later, including the
+        reversal of a refund made after this statement, go into a later statement as negative lines. The statement
+        is due `commission.due_days` days after today. `commission_amount` may be negative: that is a credit
+        the partner is owed. Answers `409 nothing_to_bill` when there is nothing to bill.
+      x-permission: commission.bill
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/IssueStatementRequest'}}}}
+      responses:
+        '201': {description: The new statement, content: {application/json: {schema: {$ref: '#/components/schemas/StatementResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /commission/statements/{id}:
+    get:
+      tags: [Commission]
+      summary: One statement
+      x-permission: commission.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: The statement, content: {application/json: {schema: {$ref: '#/components/schemas/StatementResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /commission/statements/{id}/entries:
+    get:
+      tags: [Commission]
+      summary: The ledger lines a statement bills
+      description: Oldest first. Their `commission_amount` values add up to the statement's.
+      x-permission: commission.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Page'}
+        - {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200': {description: Ledger entries, content: {application/json: {schema: {$ref: '#/components/schemas/CommissionEntryListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /commission/statements/{id}/paid:
+    post:
+      tags: [Commission]
+      summary: Record that a statement was paid
+      description: Only an `issued` statement can be marked paid. The body is optional. A blank reference is stored as null.
+      x-permission: commission.bill
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: false, content: {application/json: {schema: {$ref: '#/components/schemas/MarkStatementPaidRequest'}}}}
+      responses:
+        '200': {description: The statement, content: {application/json: {schema: {$ref: '#/components/schemas/StatementResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /commission/statements/{id}/void:
+    post:
+      tags: [Commission]
+      summary: Void a statement that was issued by mistake
+      description: |
+        Only an `issued` statement can be voided. Its ledger entries go back to unbilled, so the next statement bills them,
+        and the voided statement stays on record. The body is optional.
+      x-permission: commission.bill
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: false, content: {application/json: {schema: {$ref: '#/components/schemas/VoidStatementRequest'}}}}
+      responses:
+        '200': {description: The statement, content: {application/json: {schema: {$ref: '#/components/schemas/StatementResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1502,7 +1622,7 @@ components:
     CommissionSummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CommissionSummary'}}}
     CommissionEntry:
       type: object
-      required: [id, booking_id, booking_code, kind, base_amount, commission_amount, operator_amount, rate_bps, flat_fee, created_at]
+      required: [id, booking_id, booking_code, kind, base_amount, commission_amount, operator_amount, rate_bps, flat_fee, created_at, statement]
       properties:
         id: {type: string, format: uuid}
         booking_id: {type: string, format: uuid}
@@ -1514,12 +1634,68 @@ components:
         rate_bps: {type: integer, description: The commission.rate_bps setting when the payment arrived}
         flat_fee: {type: integer, format: int64, description: The commission.flat_fee setting when the payment arrived}
         created_at: {type: string, format: date-time}
+        statement: {type: string, nullable: true, description: "The number of the statement that bills this entry, or null while it is unbilled."}
     CommissionEntryListResponse:
       type: object
       required: [data, meta]
       properties:
         data: {type: array, items: {$ref: '#/components/schemas/CommissionEntry'}}
         meta: {$ref: '#/components/schemas/Meta'}
+    Statement:
+      type: object
+      required: [id, number, status, period_start, period_end, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries, issued_at, due_date, overdue, paid_at, payment_reference, voided_at, void_reason]
+      properties:
+        id: {type: string, format: uuid}
+        number: {type: string, example: CS-00012}
+        status: {type: string, enum: [issued, paid, void]}
+        period_start: {$ref: '#/components/schemas/Date'}
+        period_end: {$ref: '#/components/schemas/Date'}
+        base_amount: {type: integer, format: int64}
+        commission_amount: {type: integer, format: int64, description: "What is owed; negative is a credit for the partner."}
+        operator_amount: {type: integer, format: int64}
+        accrued_commission: {type: integer, format: int64}
+        reversed_commission: {type: integer, format: int64}
+        entries: {type: integer}
+        issued_at: {type: string, format: date-time}
+        due_date: {$ref: '#/components/schemas/Date'}
+        overdue: {type: boolean, description: "True while the statement is issued and its due date has passed."}
+        paid_at: {type: string, format: date-time, nullable: true}
+        payment_reference: {type: string, nullable: true}
+        voided_at: {type: string, format: date-time, nullable: true}
+        void_reason: {type: string, nullable: true}
+    StatementResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Statement'}}}
+    StatementListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Statement'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    StatementPreview:
+      type: object
+      required: [period_start, period_end, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries]
+      properties:
+        period_start: {type: string, format: date, nullable: true}
+        period_end: {$ref: '#/components/schemas/Date'}
+        base_amount: {type: integer, format: int64}
+        commission_amount: {type: integer, format: int64}
+        operator_amount: {type: integer, format: int64}
+        accrued_commission: {type: integer, format: int64}
+        reversed_commission: {type: integer, format: int64}
+        entries: {type: integer}
+    StatementPreviewResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/StatementPreview'}}}
+    IssueStatementRequest:
+      type: object
+      required: [period_end]
+      properties:
+        period_end: {$ref: '#/components/schemas/Date'}
+    MarkStatementPaidRequest:
+      type: object
+      properties:
+        reference: {type: string, maxLength: 100, nullable: true, description: "A transfer reference or note."}
+    VoidStatementRequest:
+      type: object
+      properties:
+        reason: {type: string, maxLength: 200, nullable: true}
     SummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Summary'}}}
     RevenuePoint:
       type: object

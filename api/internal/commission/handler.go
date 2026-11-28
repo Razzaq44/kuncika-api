@@ -16,10 +16,18 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-func (h *Handler) RegisterRoutes(authed *gin.RouterGroup) {
-	group := authed.Group("/commission", platform.Require("commission.read"))
-	group.GET("/summary", h.summary)
-	group.GET("/entries", h.entries)
+func (h *Handler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.HandlerFunc) {
+	read, bill := platform.Require("commission.read"), platform.Require("commission.bill")
+	group := authed.Group("/commission")
+	group.GET("/summary", read, h.summary)
+	group.GET("/entries", read, h.entries)
+	group.GET("/statements/preview", read, h.preview)
+	group.GET("/statements", read, h.statements)
+	group.GET("/statements/:id", read, h.statement)
+	group.GET("/statements/:id/entries", read, h.statementEntries)
+	group.POST("/statements", bill, writeLimit, h.issue)
+	group.POST("/statements/:id/paid", bill, writeLimit, h.markPaid)
+	group.POST("/statements/:id/void", bill, writeLimit, h.void)
 }
 
 func (h *Handler) summary(c *gin.Context) {

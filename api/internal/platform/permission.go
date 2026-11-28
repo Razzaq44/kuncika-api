@@ -31,6 +31,7 @@ var rolePermissions = map[string][]string{
 	"superadmin": {
 		"settings.manage",
 		"commission.read",
+		"commission.bill",
 	},
 }
 

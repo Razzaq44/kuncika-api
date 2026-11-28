@@ -29,6 +29,7 @@ type Entry struct {
 	RateBps          int       `json:"rate_bps"`
 	FlatFee          int64     `json:"flat_fee"`
 	CreatedAt        time.Time `json:"created_at"`
+	Statement        *string   `json:"statement"`
 }
 
 type Repository struct {
@@ -59,8 +60,9 @@ func (r *Repository) Summary(ctx context.Context, from, to time.Time) (Summary, 
 func (r *Repository) Entries(ctx context.Context, from, to time.Time, limit, offset int) ([]Entry, int, error) {
 	rows, err := r.db.Query(ctx,
 		`SELECT e.public_id::text, b.public_id::text, b.code, e.kind, e.base_amount, e.commission_amount,
-		        e.base_amount - e.commission_amount, e.rate_bps, e.flat_fee, e.created_at, count(*) OVER()
+		        e.base_amount - e.commission_amount, e.rate_bps, e.flat_fee, e.created_at, s.number, count(*) OVER()
 		 FROM commission_entries e JOIN bookings b ON b.id = e.booking_id
+		 LEFT JOIN commission_statements s ON s.id = e.statement_id
 		 WHERE `+inRange+`
 		 ORDER BY e.created_at, e.id
 		 LIMIT $3 OFFSET $4`, from, to, limit, offset)
@@ -74,7 +76,7 @@ func (r *Repository) Entries(ctx context.Context, from, to time.Time, limit, off
 	for rows.Next() {
 		var entry Entry
 		if err := rows.Scan(&entry.ID, &entry.BookingID, &entry.BookingCode, &entry.Kind, &entry.BaseAmount,
-			&entry.CommissionAmount, &entry.OperatorAmount, &entry.RateBps, &entry.FlatFee, &entry.CreatedAt, &total); err != nil {
+			&entry.CommissionAmount, &entry.OperatorAmount, &entry.RateBps, &entry.FlatFee, &entry.CreatedAt, &entry.Statement, &total); err != nil {
 			return nil, 0, err
 		}
 		entries = append(entries, entry)

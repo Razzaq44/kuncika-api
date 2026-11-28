@@ -20,8 +20,8 @@ func TestPermissionsFor(t *testing.T) {
 	}{
 		{"customer", []string{"booking.create", "booking.cancel_own"}, []string{"car.write", "report.revenue.read", "settings.manage"}},
 		{"admin", []string{"car.write", "booking.pickup", "refund.override"}, []string{"booking.create", "report.revenue.read", "report.fleet.read", "settings.manage"}},
-		{"management", []string{"report.revenue.read", "report.fleet.read"}, []string{"booking.cancel", "car.write", "booking.create", "settings.manage"}},
-		{"superadmin", []string{"settings.manage"}, []string{"booking.create", "car.write", "report.revenue.read", "refund.override"}},
+		{"management", []string{"report.revenue.read", "report.fleet.read"}, []string{"booking.cancel", "car.write", "booking.create", "settings.manage", "commission.read", "commission.bill"}},
+		{"superadmin", []string{"settings.manage", "commission.read", "commission.bill"}, []string{"booking.create", "car.write", "report.revenue.read", "refund.override"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.role, func(t *testing.T) {

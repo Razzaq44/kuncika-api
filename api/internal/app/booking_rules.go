@@ -54,3 +54,13 @@ func emailFooter(service *settings.Service) mailer.FooterSource {
 		return values.Text(settings.KeyEmailFooter)
 	}
 }
+
+func commissionDueDays(service *settings.Service) commission.DueDaysSource {
+	return func(ctx context.Context) (int, error) {
+		values, err := service.Values(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return values.Int(settings.KeyCommissionDueDays), nil
+	}
+}

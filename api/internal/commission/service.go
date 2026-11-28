@@ -23,7 +23,8 @@ type EntriesQuery struct {
 }
 
 type Service struct {
-	repo *Repository
+	repo    *Repository
+	dueDays DueDaysSource
 }
 
 func NewService(repo *Repository) *Service {
