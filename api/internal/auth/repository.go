@@ -8,13 +8,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"go-rent/api/internal/platform"
 )
 
 var ErrEmailTaken = errors.New("email already registered")
 var ErrNotFound = errors.New("not found")
 
 type User struct {
-	ID            int64   `json:"id"`
+	ID            int64   `json:"-"`
+	PublicID      string  `json:"id"`
 	Email         string  `json:"email"`
 	FullName      string  `json:"full_name"`
 	Phone         *string `json:"phone"`
@@ -31,7 +34,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-const userColumns = "id, email, full_name, phone, role, email_verified_at IS NOT NULL, password_hash"
+const userColumns = "id, public_id::text, email, full_name, phone, role, email_verified_at IS NOT NULL, password_hash"
 
 func (r *Repository) CreateUser(ctx context.Context, email, passwordHash, fullName string, phone *string) (User, error) {
 	row := r.db.QueryRow(ctx,
@@ -85,7 +88,7 @@ func (r *Repository) RevokeRefreshToken(ctx context.Context, userID int64, token
 
 func scanUser(row pgx.Row) (User, error) {
 	var user User
-	err := row.Scan(&user.ID, &user.Email, &user.FullName, &user.Phone, &user.Role, &user.EmailVerified, &user.PasswordHash)
+	err := row.Scan(&user.ID, &user.PublicID, &user.Email, &user.FullName, &user.Phone, &user.Role, &user.EmailVerified, &user.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -199,4 +202,14 @@ func consumeEmailToken(ctx context.Context, tx pgx.Tx, tokenHash, purpose string
 		return 0, ErrNotFound
 	}
 	return userID, err
+}
+
+func (r *Repository) ResolveUser(ctx context.Context, publicID string) (int64, string, error) {
+	var id int64
+	var role string
+	err := r.db.QueryRow(ctx, `SELECT id, role FROM users WHERE public_id = $1`, publicID).Scan(&id, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", platform.ErrUserNotFound
+	}
+	return id, role, err
 }

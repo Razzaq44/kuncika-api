@@ -225,11 +225,11 @@ func bindQuery(c *gin.Context, target any) bool {
 	return true
 }
 
-func pathID(c *gin.Context, name string) (int64, bool) {
-	id, err := strconv.ParseInt(c.Param(name), 10, 64)
-	if err != nil {
+func pathID(c *gin.Context, name string) (string, bool) {
+	id, ok := platform.ParsePublicID(c.Param(name))
+	if !ok {
 		platform.Fail(c, platform.ErrNotFound)
-		return 0, false
+		return "", false
 	}
 	return id, true
 }
@@ -258,7 +258,7 @@ func respondEmpty(c *gin.Context, err error) {
 	c.Status(http.StatusNoContent)
 }
 
-func (h *Handler) uploadPhoto(c *gin.Context, carID int64) {
+func (h *Handler) uploadPhoto(c *gin.Context, carID string) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPhotoBytes+multipartOverheadBytes)
 	file, _, err := c.Request.FormFile("file")
 	if err != nil {

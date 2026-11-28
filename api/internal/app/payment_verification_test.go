@@ -162,7 +162,7 @@ func TestCancellingABookingReleasesItsPendingMidtransTransactions(t *testing.T) 
 		before := len(fakeSnap.cancellations())
 		_, token := newUser(t, "nopay@example.com", "customer")
 		unpaid := book(t, token, newCar(t, "unpaid-car", 100000, 0), "self_drive", 80, 82)
-		expectStatus(t, call(t, "POST", cancelPath(unpaid.num("data", "id")), token, nil), 200)
+		expectStatus(t, call(t, "POST", cancelPath(unpaid.dbID("bookings")), token, nil), 200)
 
 		confirmed := newPayable(t, 90)
 		expectStatus(t, confirmed.notify(t, "settlement", "accept"), 200)

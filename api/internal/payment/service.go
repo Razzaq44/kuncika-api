@@ -45,11 +45,11 @@ func NewService(repo *Repository, snap SnapClient, core CoreClient, serverKey, s
 	return &Service{repo: repo, snap: snap, core: core, serverKey: serverKey, signatureKey: signatureKey}
 }
 
-func (s *Service) Pay(ctx context.Context, bookingID, userID int64) (PayResult, error) {
+func (s *Service) Pay(ctx context.Context, bookingPublicID string, userID int64) (PayResult, error) {
 	if s.serverKey == "" {
 		return PayResult{}, errUnavailable
 	}
-	result, err := s.repo.Pay(ctx, bookingID, userID, s.createSnap)
+	result, err := s.repo.Pay(ctx, bookingPublicID, userID, s.createSnap)
 	return result, mapPayError(err)
 }
 

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -27,8 +26,8 @@ func (h *Handler) RegisterRoutes(public, authed *gin.RouterGroup, writeLimit gin
 }
 
 func (h *Handler) pay(c *gin.Context) {
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	id, ok := platform.ParsePublicID(c.Param("id"))
+	if !ok {
 		platform.Fail(c, platform.ErrNotFound)
 		return
 	}

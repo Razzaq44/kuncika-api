@@ -33,11 +33,12 @@ var (
 )
 
 type Booking struct {
-	ID             int64      `json:"id"`
+	ID             int64      `json:"-"`
+	PublicID       string     `json:"id"`
 	Code           string     `json:"code"`
 	Status         string     `json:"status"`
-	CarID          int64      `json:"car_id"`
-	DriverID       *int64     `json:"driver_id"`
+	CarID          string     `json:"car_id"`
+	DriverID       *string    `json:"driver_id"`
 	RentalType     string     `json:"rental_type"`
 	StartDate      string     `json:"start_date"`
 	EndDate        string     `json:"end_date"`
@@ -94,7 +95,7 @@ type CancelResult struct {
 
 type CreateParams struct {
 	UserID         int64
-	CarID          int64
+	CarPublicID    string
 	RentalType     string
 	Start          time.Time
 	End            time.Time
@@ -115,7 +116,9 @@ type bookingRow struct {
 	end   time.Time
 }
 
-const bookingColumns = `b.id, b.code, b.status, b.car_id, b.driver_id, b.rental_type,
+const bookingColumns = `b.id, b.public_id::text, b.code, b.status,
+	(SELECT public_id::text FROM cars WHERE id = b.car_id),
+	(SELECT public_id::text FROM drivers WHERE id = b.driver_id), b.rental_type,
 	lower(b.period), upper(b.period), b.days, b.daily_rate, b.driver_daily_fee,
 	b.total_amount, b.hold_expires_at, b.created_at`
 
@@ -151,10 +154,10 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		}
 	}
 
-	var dailyRate, driverFee int64
+	var carID, dailyRate, driverFee int64
 	err = tx.QueryRow(ctx,
-		`SELECT daily_rate, driver_daily_fee FROM cars WHERE id = $1 AND status = 'active' FOR UPDATE`,
-		params.CarID).Scan(&dailyRate, &driverFee)
+		`SELECT id, daily_rate, driver_daily_fee FROM cars WHERE public_id = $1 AND status = 'active' FOR UPDATE`,
+		params.CarPublicID).Scan(&carID, &dailyRate, &driverFee)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, false, ErrNotFound
 	}
@@ -176,7 +179,7 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 	var underMaintenance bool
 	err = tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM maintenance_blocks WHERE car_id = $1 AND period && `+periodAt(2, 3)+`)`,
-		params.CarID, params.Start, params.End).Scan(&underMaintenance)
+		carID, params.Start, params.End).Scan(&underMaintenance)
 	if err != nil {
 		return Booking{}, false, err
 	}
@@ -195,7 +198,7 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		chargedDriverFee = driverFee
 	}
 
-	if _, err := tx.Exec(ctx, expireStaleHolds, params.CarID, driverID); err != nil {
+	if _, err := tx.Exec(ctx, expireStaleHolds, carID, driverID); err != nil {
 		return Booking{}, false, err
 	}
 
@@ -204,7 +207,7 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		`INSERT INTO bookings (code, user_id, car_id, driver_id, rental_type, period, daily_rate, driver_daily_fee, hold_expires_at)
 		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10))
 		 RETURNING id`,
-		newCode(), params.UserID, params.CarID, driverID, params.RentalType,
+		newCode(), params.UserID, carID, driverID, params.RentalType,
 		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutes).Scan(&bookingID)
 	if err != nil {
 		return Booking{}, false, mapExclusionError(err)
@@ -267,7 +270,7 @@ func (r *Repository) ListForUser(ctx context.Context, userID int64, status *stri
 	return items, total, err
 }
 
-func (r *Repository) FindForUser(ctx context.Context, id, userID int64) (Detail, error) {
+func (r *Repository) FindForUser(ctx context.Context, publicID string, userID int64) (Detail, error) {
 	var row bookingRow
 	var detail Detail
 	var driverName, driverPhone *string
@@ -277,7 +280,7 @@ func (r *Repository) FindForUser(ctx context.Context, id, userID int64) (Detail,
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
 		 LEFT JOIN drivers d ON d.id = b.driver_id
-		 WHERE b.id = $1 AND b.user_id = $2`, id, userID).Scan(dests...)
+		 WHERE b.public_id = $1 AND b.user_id = $2`, publicID, userID).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}
@@ -292,7 +295,7 @@ func (r *Repository) FindForUser(ctx context.Context, id, userID int64) (Detail,
 	var payment PaymentBrief
 	err = r.db.QueryRow(ctx,
 		`SELECT order_id, status, gross_amount, refund_amount FROM payments
-		 WHERE booking_id = $1 ORDER BY id DESC LIMIT 1`, id).
+		 WHERE booking_id = $1 ORDER BY id DESC LIMIT 1`, row.ID).
 		Scan(&payment.OrderID, &payment.Status, &payment.GrossAmount, &payment.RefundAmount)
 	if err == nil {
 		detail.Payment = &payment
@@ -302,7 +305,7 @@ func (r *Repository) FindForUser(ctx context.Context, id, userID int64) (Detail,
 
 	rows, err := r.db.Query(ctx,
 		`SELECT from_status, to_status, note, created_at FROM booking_events
-		 WHERE booking_id = $1 ORDER BY id`, id)
+		 WHERE booking_id = $1 ORDER BY id`, row.ID)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -319,18 +322,19 @@ func (r *Repository) FindForUser(ctx context.Context, id, userID int64) (Detail,
 	return detail, rows.Err()
 }
 
-func (r *Repository) Cancel(ctx context.Context, id, userID int64, today time.Time) (CancelResult, error) {
+func (r *Repository) Cancel(ctx context.Context, publicID string, userID int64, today time.Time) (CancelResult, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return CancelResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
+	var id int64
 	var status string
 	var start time.Time
 	err = tx.QueryRow(ctx,
-		`SELECT status, lower(period) FROM bookings WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-		id, userID).Scan(&status, &start)
+		`SELECT id, status, lower(period) FROM bookings WHERE public_id = $1 AND user_id = $2 FOR UPDATE`,
+		publicID, userID).Scan(&id, &status, &start)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CancelResult{}, ErrNotFound
 	}
@@ -374,7 +378,7 @@ func (r *Repository) Cancel(ctx context.Context, id, userID int64, today time.Ti
 }
 
 func (row *bookingRow) dests() []any {
-	return []any{&row.ID, &row.Code, &row.Status, &row.CarID, &row.DriverID, &row.RentalType,
+	return []any{&row.ID, &row.PublicID, &row.Code, &row.Status, &row.CarID, &row.DriverID, &row.RentalType,
 		&row.start, &row.end, &row.Days, &row.DailyRate, &row.DriverDailyFee,
 		&row.TotalAmount, &row.HoldExpiresAt, &row.CreatedAt}
 }
@@ -487,7 +491,7 @@ func findReplay(ctx context.Context, tx pgx.Tx, params CreateParams) (Booking, b
 }
 
 func requestHash(params CreateParams) string {
-	raw := fmt.Sprintf("%d|%s|%s|%s", params.CarID, params.RentalType, params.Start.Format(time.DateOnly), params.End.Format(time.DateOnly))
+	raw := fmt.Sprintf("%s|%s|%s|%s", params.CarPublicID, params.RentalType, params.Start.Format(time.DateOnly), params.End.Format(time.DateOnly))
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }

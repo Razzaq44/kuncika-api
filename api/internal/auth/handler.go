@@ -160,7 +160,7 @@ func (h *Handler) changePassword(c *gin.Context) {
 
 func profileResponse(user User) gin.H {
 	return gin.H{
-		"id":             user.ID,
+		"id":             user.PublicID,
 		"email":          user.Email,
 		"full_name":      user.FullName,
 		"phone":          user.Phone,

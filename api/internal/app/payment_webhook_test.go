@@ -328,7 +328,7 @@ func TestPaymentWithDriverEndToEnd(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 150000)
 	created := book(t, token, carID, "with_driver", 10, 12)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 	eq(t, created.num("data", "total_amount"), 1000000, "total")
 
 	detail := call(t, "GET", detailPath(id), token, nil)

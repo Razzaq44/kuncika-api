@@ -34,7 +34,7 @@ type RevenuePoint struct {
 }
 
 type CarUtilization struct {
-	CarID              int64   `json:"car_id"`
+	CarID              string  `json:"car_id"`
 	Slug               string  `json:"slug"`
 	Brand              string  `json:"brand"`
 	Model              string  `json:"model"`
@@ -61,7 +61,7 @@ type Utilization struct {
 }
 
 type TopCar struct {
-	CarID    int64  `json:"car_id"`
+	CarID    string `json:"car_id"`
 	Slug     string `json:"slug"`
 	Brand    string `json:"brand"`
 	Model    string `json:"model"`
@@ -173,7 +173,7 @@ func (r *Repository) Utilization(ctx context.Context, from, to time.Time) (Utili
 
 	rows, err := r.db.Query(ctx,
 		`WITH r AS (SELECT daterange($1::date, $2::date, '[)') AS range)
-		 SELECT c.id, c.slug, c.brand, c.model, c.plate_number, c.status,
+		 SELECT c.public_id::text, c.slug, c.brand, c.model, c.plate_number, c.status,
 		        (SELECT count(*) FROM generate_series($1::date::timestamp, ($2::date - 1)::timestamp, interval '1 day') AS d (day)
 		         WHERE EXISTS (SELECT 1 FROM bookings b
 		                       WHERE b.car_id = c.id AND b.status IN (`+countedStatuses+`) AND b.period @> d.day::date)
@@ -213,7 +213,7 @@ func (r *Repository) Utilization(ctx context.Context, from, to time.Time) (Utili
 
 func (r *Repository) TopCars(ctx context.Context, from, to time.Time, limit int) ([]TopCar, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT c.id, c.slug, c.brand, c.model, sum(b.total_amount + b.late_fee)::bigint, count(*)::int, sum(b.days)::int
+		`SELECT c.public_id::text, c.slug, c.brand, c.model, sum(b.total_amount + b.late_fee)::bigint, count(*)::int, sum(b.days)::int
 		 FROM bookings b JOIN cars c ON c.id = b.car_id
 		 WHERE `+countedBookings+`
 		 GROUP BY c.id

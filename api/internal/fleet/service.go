@@ -113,7 +113,7 @@ func (s *Service) ListCars(ctx context.Context, query CarListQuery) ([]Car, int,
 	return cars, total, mapError(err)
 }
 
-func (s *Service) GetCar(ctx context.Context, id int64) (CarDetail, error) {
+func (s *Service) GetCar(ctx context.Context, id string) (CarDetail, error) {
 	detail, err := s.repo.FindCar(ctx, id)
 	return detail, mapError(err)
 }
@@ -136,7 +136,7 @@ func (s *Service) CreateCar(ctx context.Context, input CreateCarInput) (Car, err
 	return car, mapError(err)
 }
 
-func (s *Service) UpdateCar(ctx context.Context, id int64, input UpdateCarInput) (Car, error) {
+func (s *Service) UpdateCar(ctx context.Context, id string, input UpdateCarInput) (Car, error) {
 	fields := CarFields{
 		Brand: trimmed(input.Brand), Model: trimmed(input.Model), Year: input.Year, Category: input.Category,
 		Transmission: input.Transmission, Seats: input.Seats, FuelType: input.FuelType,
@@ -160,7 +160,7 @@ func (s *Service) UpdateCar(ctx context.Context, id int64, input UpdateCarInput)
 	return car, mapError(err)
 }
 
-func (s *Service) AddPhoto(ctx context.Context, carID int64, input PhotoInput) (Photo, error) {
+func (s *Service) AddPhoto(ctx context.Context, carID string, input PhotoInput) (Photo, error) {
 	if !strings.HasPrefix(input.URL, "http://") && !strings.HasPrefix(input.URL, "https://") {
 		return Photo{}, platform.InvalidRequest(gin.H{"url": "must be an http or https URL"})
 	}
@@ -168,7 +168,7 @@ func (s *Service) AddPhoto(ctx context.Context, carID int64, input PhotoInput) (
 	return photo, mapError(err)
 }
 
-func (s *Service) DeletePhoto(ctx context.Context, carID, photoID int64) error {
+func (s *Service) DeletePhoto(ctx context.Context, carID, photoID string) error {
 	photoURL, err := s.repo.DeletePhoto(ctx, carID, photoID)
 	if err != nil {
 		return mapError(err)
@@ -194,7 +194,7 @@ func (s *Service) CreateDriver(ctx context.Context, input CreateDriverInput) (Dr
 	return driver, mapError(err)
 }
 
-func (s *Service) UpdateDriver(ctx context.Context, id int64, input UpdateDriverInput) (Driver, error) {
+func (s *Service) UpdateDriver(ctx context.Context, id string, input UpdateDriverInput) (Driver, error) {
 	fields := DriverFields{
 		FullName: trimmed(input.FullName), Phone: trimmed(input.Phone), Status: input.Status,
 	}
@@ -213,12 +213,12 @@ func (s *Service) UpdateDriver(ctx context.Context, id int64, input UpdateDriver
 	return driver, mapError(err)
 }
 
-func (s *Service) ListMaintenance(ctx context.Context, carID int64) ([]Block, error) {
+func (s *Service) ListMaintenance(ctx context.Context, carID string) ([]Block, error) {
 	blocks, err := s.repo.ListMaintenance(ctx, carID)
 	return blocks, mapError(err)
 }
 
-func (s *Service) CreateMaintenance(ctx context.Context, carID int64, input BlockInput) (Block, error) {
+func (s *Service) CreateMaintenance(ctx context.Context, carID string, input BlockInput) (Block, error) {
 	start, end, err := parseBlockRange(input)
 	if err != nil {
 		return Block{}, err
@@ -227,16 +227,16 @@ func (s *Service) CreateMaintenance(ctx context.Context, carID int64, input Bloc
 	return block, mapBlockError(err, "car_unavailable", "The car has active bookings in this range")
 }
 
-func (s *Service) DeleteMaintenance(ctx context.Context, carID, blockID int64) error {
+func (s *Service) DeleteMaintenance(ctx context.Context, carID, blockID string) error {
 	return mapError(s.repo.DeleteMaintenance(ctx, carID, blockID))
 }
 
-func (s *Service) ListDriverBlocks(ctx context.Context, driverID int64) ([]Block, error) {
+func (s *Service) ListDriverBlocks(ctx context.Context, driverID string) ([]Block, error) {
 	blocks, err := s.repo.ListDriverBlocks(ctx, driverID)
 	return blocks, mapError(err)
 }
 
-func (s *Service) CreateDriverBlock(ctx context.Context, driverID int64, input BlockInput) (Block, error) {
+func (s *Service) CreateDriverBlock(ctx context.Context, driverID string, input BlockInput) (Block, error) {
 	start, end, err := parseBlockRange(input)
 	if err != nil {
 		return Block{}, err
@@ -245,7 +245,7 @@ func (s *Service) CreateDriverBlock(ctx context.Context, driverID int64, input B
 	return block, mapBlockError(err, "driver_unavailable", "The driver has active bookings in this range")
 }
 
-func (s *Service) DeleteDriverBlock(ctx context.Context, driverID, blockID int64) error {
+func (s *Service) DeleteDriverBlock(ctx context.Context, driverID, blockID string) error {
 	return mapError(s.repo.DeleteDriverBlock(ctx, driverID, blockID))
 }
 
@@ -343,7 +343,7 @@ var (
 	imageExtensions       = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 )
 
-func (s *Service) UploadPhoto(ctx context.Context, carID int64, data []byte, position *int) (Photo, error) {
+func (s *Service) UploadPhoto(ctx context.Context, carID string, data []byte, position *int) (Photo, error) {
 	if s.storage == nil {
 		return Photo{}, errStorageUnavailable
 	}
@@ -369,10 +369,10 @@ func (s *Service) UploadPhoto(ctx context.Context, carID int64, data []byte, pos
 	if _, err := rand.Read(suffix); err != nil {
 		return Photo{}, err
 	}
-	objectPath := fmt.Sprintf("cars/%d/%s.%s", carID, hex.EncodeToString(suffix), extension)
+	objectPath := fmt.Sprintf("cars/%s/%s.%s", carID, hex.EncodeToString(suffix), extension)
 	publicURL, err := s.storage.Upload(ctx, objectPath, contentType, data)
 	if err != nil {
-		log.Printf("upload photo for car %d: %v", carID, err)
+		log.Printf("upload photo for car %s: %v", carID, err)
 		return Photo{}, errStorageFailed
 	}
 

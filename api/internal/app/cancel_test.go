@@ -6,7 +6,7 @@ import (
 )
 
 func cancelPath(id int64) string {
-	return fmt.Sprintf("/bookings/%d/cancel", id)
+	return "/bookings/" + publicOf("bookings", id) + "/cancel"
 }
 
 func paymentState(t *testing.T, bookingID int64) (string, int64) {
@@ -22,7 +22,7 @@ func TestCancelHeldBooking(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 0)
 	created := book(t, token, carID, "self_drive", 5, 8)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 
 	r := call(t, "POST", cancelPath(id), token, nil)
 	expectStatus(t, r, 200)
@@ -44,8 +44,8 @@ func TestCancelHeldBooking(t *testing.T) {
 		other := newCar(t, "brio", 100000, 0)
 		stale := book(t, token, other, "self_drive", 5, 8)
 		expectStatus(t, stale, 201)
-		expireHold(t, stale.num("data", "id"))
-		expectStatus(t, call(t, "POST", cancelPath(stale.num("data", "id")), token, nil), 200)
+		expireHold(t, stale.dbID("bookings"))
+		expectStatus(t, call(t, "POST", cancelPath(stale.dbID("bookings")), token, nil), 200)
 	})
 }
 

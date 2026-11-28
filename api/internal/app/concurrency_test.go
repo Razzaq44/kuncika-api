@@ -153,7 +153,7 @@ func TestConcurrentCancelAndRebook(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 0)
 	created := book(t, owner, carID, "self_drive", 5, 8)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 
 	parallel(1+len(users), func(i int) response {
 		if i == 0 {

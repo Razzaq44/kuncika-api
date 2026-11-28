@@ -1,7 +1,8 @@
 package platform
 
 import (
-	"strconv"
+	"context"
+	"errors"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -9,12 +10,17 @@ import (
 
 const userContextKey = "auth_user"
 
+var ErrUserNotFound = errors.New("user not found")
+
 type AuthUser struct {
-	ID   int64
-	Role string
+	ID       int64
+	PublicID string
+	Role     string
 }
 
-func Auth(secret string) gin.HandlerFunc {
+type UserResolver func(ctx context.Context, publicID string) (id int64, role string, err error)
+
+func Auth(secret string, resolve UserResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, found := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		if !found {
@@ -26,12 +32,21 @@ func Auth(secret string) gin.HandlerFunc {
 			Fail(c, ErrUnauthorized)
 			return
 		}
-		userID, err := strconv.ParseInt(claims.Subject, 10, 64)
-		if err != nil {
+		publicID, ok := ParsePublicID(claims.Subject)
+		if !ok {
 			Fail(c, ErrUnauthorized)
 			return
 		}
-		c.Set(userContextKey, AuthUser{ID: userID, Role: claims.Role})
+		id, role, err := resolve(c.Request.Context(), publicID)
+		if errors.Is(err, ErrUserNotFound) {
+			Fail(c, ErrUnauthorized)
+			return
+		}
+		if err != nil {
+			Fail(c, err)
+			return
+		}
+		c.Set(userContextKey, AuthUser{ID: id, PublicID: publicID, Role: role})
 		c.Next()
 	}
 }

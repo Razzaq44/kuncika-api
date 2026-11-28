@@ -80,7 +80,7 @@ func TestAdminPhotoUpload(t *testing.T) {
 
 			eq(t, fakeStore.uploadCount()-before, 1, "uploads")
 			upload := fakeStore.lastUpload()
-			pattern := regexp.MustCompile(fmt.Sprintf(`^cars/%d/[0-9a-f]{24}\.%s$`, carID, sample.extension))
+			pattern := regexp.MustCompile(fmt.Sprintf(`^cars/%s/[0-9a-f]{24}.%s$`, publicOf("cars", carID), sample.extension))
 			if !pattern.MatchString(upload.path) {
 				t.Fatalf("object path %q does not match %s", upload.path, pattern)
 			}
@@ -208,7 +208,7 @@ func TestDeletingAPhotoRemovesItsStoredObject(t *testing.T) {
 	reset(t)
 	_, admin := newUser(t, "admin@example.com", "admin")
 	carID := newCar(t, "avanza", 350000, 0)
-	photoPath := func(id int64) string { return fmt.Sprintf("%s/photos/%d", adminCarPath(carID), id) }
+	photoPath := func(id string) string { return adminCarPath(carID) + "/photos/" + id }
 
 	uploaded := uploadPhoto(t, admin, carID, "a.jpg", jpegBytes, nil)
 	expectStatus(t, uploaded, 201)
@@ -216,7 +216,7 @@ func TestDeletingAPhotoRemovesItsStoredObject(t *testing.T) {
 	eq(t, fakeStore.objectCount(), 1, "stored objects")
 
 	t.Run("deletes the row and the object", func(t *testing.T) {
-		eq(t, call(t, "DELETE", photoPath(uploaded.num("data", "id")), admin, nil).status, 204, "status")
+		eq(t, call(t, "DELETE", photoPath(uploaded.str("data", "id")), admin, nil).status, 204, "status")
 		eq(t, scalar[int](t, "SELECT count(*) FROM car_photos"), 0, "rows")
 		deleted := fakeStore.deleted()
 		eq(t, len(deleted), 1, "delete calls")
@@ -226,7 +226,7 @@ func TestDeletingAPhotoRemovesItsStoredObject(t *testing.T) {
 	t.Run("a storage failure does not fail the deletion", func(t *testing.T) {
 		again := uploadPhoto(t, admin, carID, "b.jpg", jpegBytes, nil)
 		fakeStore.failDeletes(500)
-		eq(t, call(t, "DELETE", photoPath(again.num("data", "id")), admin, nil).status, 204, "status")
+		eq(t, call(t, "DELETE", photoPath(again.str("data", "id")), admin, nil).status, 204, "status")
 		fakeStore.failDeletes(0)
 		eq(t, scalar[int](t, "SELECT count(*) FROM car_photos"), 0, "the row is gone")
 	})
@@ -234,13 +234,13 @@ func TestDeletingAPhotoRemovesItsStoredObject(t *testing.T) {
 		before := len(fakeStore.deleted())
 		external := call(t, "POST", adminCarPath(carID)+"/photos", admin, map[string]any{"url": "https://cdn.example.com/a.jpg"})
 		lookalike := call(t, "POST", adminCarPath(carID)+"/photos", admin, map[string]any{"url": "https://evil.example.com/storage/v1/object/public/" + testStorageBucket + "/cars/1/x.jpg"})
-		eq(t, call(t, "DELETE", photoPath(external.num("data", "id")), admin, nil).status, 204, "status")
-		eq(t, call(t, "DELETE", photoPath(lookalike.num("data", "id")), admin, nil).status, 204, "status")
+		eq(t, call(t, "DELETE", photoPath(external.str("data", "id")), admin, nil).status, 204, "status")
+		eq(t, call(t, "DELETE", photoPath(lookalike.str("data", "id")), admin, nil).status, 204, "status")
 		eq(t, len(fakeStore.deleted())-before, 0, "no storage deletes for foreign URLs")
 	})
 	t.Run("deleting a missing photo does not touch the storage", func(t *testing.T) {
 		before := len(fakeStore.deleted())
-		expectError(t, call(t, "DELETE", photoPath(99999), admin, nil), 404, "not_found")
+		expectError(t, call(t, "DELETE", photoPath(missingID), admin, nil), 404, "not_found")
 		eq(t, len(fakeStore.deleted())-before, 0, "no storage deletes")
 	})
 }

@@ -54,26 +54,27 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) Pay(ctx context.Context, bookingID, userID int64, createSnap func(context.Context, Order) (SnapResponse, error)) (PayResult, error) {
+func (r *Repository) Pay(ctx context.Context, bookingPublicID string, userID int64, createSnap func(context.Context, Order) (SnapResponse, error)) (PayResult, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return PayResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
+	var bookingID int64
 	var code, status, name, email string
 	var phone *string
 	var total int64
 	var holdExpiresAt *time.Time
 	var remainingSeconds *float64
 	err = tx.QueryRow(ctx,
-		`SELECT b.code, b.status, b.total_amount, b.hold_expires_at,
+		`SELECT b.id, b.code, b.status, b.total_amount, b.hold_expires_at,
 		        extract(epoch FROM (b.hold_expires_at - now()))::float8,
 		        u.full_name, u.email, u.phone
 		 FROM bookings b JOIN users u ON u.id = b.user_id
-		 WHERE b.id = $1 AND b.user_id = $2
-		 FOR UPDATE OF b`, bookingID, userID).
-		Scan(&code, &status, &total, &holdExpiresAt, &remainingSeconds, &name, &email, &phone)
+		 WHERE b.public_id = $1 AND b.user_id = $2
+		 FOR UPDATE OF b`, bookingPublicID, userID).
+		Scan(&bookingID, &code, &status, &total, &holdExpiresAt, &remainingSeconds, &name, &email, &phone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PayResult{}, ErrNotFound
 	}

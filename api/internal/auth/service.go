@@ -114,7 +114,7 @@ func (s *Service) Me(ctx context.Context, userID int64) (User, error) {
 }
 
 func (s *Service) issueTokens(ctx context.Context, user User) (TokenPair, error) {
-	accessToken, err := platform.NewAccessToken(s.secret, user.ID, user.Role, s.accessTTL)
+	accessToken, err := platform.NewAccessToken(s.secret, user.PublicID, user.Role, s.accessTTL)
 	if err != nil {
 		return TokenPair{}, err
 	}

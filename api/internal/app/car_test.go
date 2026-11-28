@@ -279,7 +279,7 @@ func TestCarAvailability(t *testing.T) {
 	t.Run("combines bookings and maintenance in order", func(t *testing.T) {
 		r := call(t, "GET", path("avanza", 0, 60), "", nil)
 		expectStatus(t, r, 200)
-		eq(t, r.num("data", "car_id"), carID, "car_id")
+		eq(t, r.str("data", "car_id"), publicOf("cars", carID), "car_id")
 		eq(t, r.length("data", "unavailable"), 4, "number of ranges")
 		want := [][2]int{{2, 4}, {5, 7}, {10, 12}, {40, 42}}
 		for index, w := range want {

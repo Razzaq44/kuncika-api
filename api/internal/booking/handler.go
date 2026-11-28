@@ -2,7 +2,6 @@ package booking
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -81,11 +80,11 @@ func (h *Handler) cancel(c *gin.Context) {
 	platform.OK(c, http.StatusOK, result)
 }
 
-func bookingID(c *gin.Context) (int64, bool) {
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+func bookingID(c *gin.Context) (string, bool) {
+	id, ok := platform.ParsePublicID(c.Param("id"))
+	if !ok {
 		platform.Fail(c, platform.ErrNotFound)
-		return 0, false
+		return "", false
 	}
 	return id, true
 }

@@ -22,7 +22,7 @@ const (
 )
 
 type CreateInput struct {
-	CarID      int64  `json:"car_id" binding:"required,gt=0"`
+	CarID      string `json:"car_id" binding:"required"`
 	RentalType string `json:"rental_type" binding:"required,oneof=self_drive with_driver"`
 	StartDate  string `json:"start_date" binding:"required,datetime=2006-01-02"`
 	EndDate    string `json:"end_date" binding:"required,datetime=2006-01-02"`
@@ -65,6 +65,10 @@ func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey strin
 	if idempotencyKey != "" && !validIdempotencyKey.MatchString(idempotencyKey) {
 		return Booking{}, false, platform.InvalidRequest(gin.H{"Idempotency-Key": "must be 8 to 64 characters: letters, digits, '_' or '-'"})
 	}
+	carPublicID, ok := platform.ParsePublicID(input.CarID)
+	if !ok {
+		return Booking{}, false, platform.InvalidRequest(gin.H{"car_id": "must be a valid car id"})
+	}
 	start, err := time.Parse(time.DateOnly, input.StartDate)
 	if err != nil {
 		return Booking{}, false, platform.InvalidRequest(gin.H{"start_date": "must be a date in YYYY-MM-DD format"})
@@ -85,7 +89,7 @@ func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey strin
 
 	created, replayed, err := s.repo.Create(ctx, CreateParams{
 		UserID:         userID,
-		CarID:          input.CarID,
+		CarPublicID:    carPublicID,
 		RentalType:     input.RentalType,
 		Start:          start,
 		End:            end,
@@ -99,15 +103,15 @@ func (s *Service) List(ctx context.Context, userID int64, query ListQuery) ([]Li
 	return items, total, mapError(err)
 }
 
-func (s *Service) Detail(ctx context.Context, id, userID int64) (Detail, error) {
-	detail, err := s.repo.FindForUser(ctx, id, userID)
+func (s *Service) Detail(ctx context.Context, publicID string, userID int64) (Detail, error) {
+	detail, err := s.repo.FindForUser(ctx, publicID, userID)
 	return detail, mapError(err)
 }
 
-func (s *Service) Cancel(ctx context.Context, id, userID int64) (CancelResult, error) {
-	result, err := s.repo.Cancel(ctx, id, userID, todayWIB())
+func (s *Service) Cancel(ctx context.Context, publicID string, userID int64) (CancelResult, error) {
+	result, err := s.repo.Cancel(ctx, publicID, userID, todayWIB())
 	if err == nil {
-		s.releasePayments(ctx, id)
+		s.releasePayments(ctx, result.ID)
 	}
 	return result, mapError(err)
 }

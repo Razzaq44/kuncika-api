@@ -30,7 +30,8 @@ func (c *BookingConflict) Error() string {
 }
 
 type Car struct {
-	ID             int64     `json:"id"`
+	ID             int64     `json:"-"`
+	PublicID       string    `json:"id"`
 	Slug           string    `json:"slug"`
 	PlateNumber    string    `json:"plate_number"`
 	Brand          string    `json:"brand"`
@@ -49,7 +50,7 @@ type Car struct {
 }
 
 type Photo struct {
-	ID       int64  `json:"id"`
+	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Position int    `json:"position"`
 }
@@ -60,7 +61,8 @@ type CarDetail struct {
 }
 
 type Driver struct {
-	ID            int64     `json:"id"`
+	ID            int64     `json:"-"`
+	PublicID      string    `json:"id"`
 	FullName      string    `json:"full_name"`
 	Phone         string    `json:"phone"`
 	LicenseNumber string    `json:"license_number"`
@@ -70,7 +72,7 @@ type Driver struct {
 }
 
 type Block struct {
-	ID        int64     `json:"id"`
+	ID        string    `json:"id"`
 	StartDate string    `json:"start_date"`
 	EndDate   string    `json:"end_date"`
 	Reason    *string   `json:"reason"`
@@ -118,10 +120,10 @@ type Repository struct {
 	db *pgxpool.Pool
 }
 
-const carColumns = `c.id, c.slug, c.plate_number, c.brand, c.model, c.year, c.category, c.transmission,
+const carColumns = `c.id, c.public_id::text, c.slug, c.plate_number, c.brand, c.model, c.year, c.category, c.transmission,
 	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee, c.description, c.status, c.created_at, c.updated_at`
 
-const driverColumns = `d.id, d.full_name, d.phone, d.license_number, d.status, d.created_at, d.updated_at`
+const driverColumns = `d.id, d.public_id::text, d.full_name, d.phone, d.license_number, d.status, d.created_at, d.updated_at`
 
 const expireStaleHolds = `WITH expired AS (
 		UPDATE bookings SET status = 'expired'
@@ -168,9 +170,9 @@ func (r *Repository) ListCars(ctx context.Context, filter CarFilter) ([]Car, int
 	return cars, total, err
 }
 
-func (r *Repository) FindCar(ctx context.Context, id int64) (CarDetail, error) {
+func (r *Repository) FindCar(ctx context.Context, publicID string) (CarDetail, error) {
 	var detail CarDetail
-	err := r.db.QueryRow(ctx, `SELECT `+carColumns+` FROM cars c WHERE c.id = $1`, id).Scan(carDests(&detail.Car)...)
+	err := r.db.QueryRow(ctx, `SELECT `+carColumns+` FROM cars c WHERE c.public_id = $1`, publicID).Scan(carDests(&detail.Car)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CarDetail{}, ErrNotFound
 	}
@@ -178,7 +180,7 @@ func (r *Repository) FindCar(ctx context.Context, id int64) (CarDetail, error) {
 		return CarDetail{}, err
 	}
 
-	rows, err := r.db.Query(ctx, `SELECT id, url, position FROM car_photos WHERE car_id = $1 ORDER BY position, id`, id)
+	rows, err := r.db.Query(ctx, `SELECT public_id::text, url, position FROM car_photos WHERE car_id = $1 ORDER BY position, id`, detail.Car.ID)
 	if err != nil {
 		return CarDetail{}, err
 	}
@@ -228,7 +230,7 @@ func (r *Repository) CreateCar(ctx context.Context, baseSlug string, fields CarF
 	return Car{}, fmt.Errorf("no free slug for %q after %d attempts", baseSlug, maxSlugAttempts)
 }
 
-func (r *Repository) UpdateCar(ctx context.Context, id int64, fields CarFields) (Car, error) {
+func (r *Repository) UpdateCar(ctx context.Context, publicID string, fields CarFields) (Car, error) {
 	var car Car
 	err := r.db.QueryRow(ctx,
 		`UPDATE cars AS c SET
@@ -237,9 +239,9 @@ func (r *Repository) UpdateCar(ctx context.Context, id int64, fields CarFields) 
 		   seats = COALESCE($8, c.seats), fuel_type = COALESCE($9, c.fuel_type), daily_rate = COALESCE($10, c.daily_rate),
 		   driver_daily_fee = COALESCE($11, c.driver_daily_fee), description = COALESCE($12, c.description),
 		   status = COALESCE($13, c.status)
-		 WHERE c.id = $1
+		 WHERE c.public_id = $1
 		 RETURNING `+carColumns,
-		id, fields.PlateNumber, fields.Brand, fields.Model, fields.Year, fields.Category, fields.Transmission,
+		publicID, fields.PlateNumber, fields.Brand, fields.Model, fields.Year, fields.Category, fields.Transmission,
 		fields.Seats, fields.FuelType, fields.DailyRate, fields.DriverDailyFee, fields.Description, fields.Status).
 		Scan(carDests(&car)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -252,22 +254,22 @@ func (r *Repository) UpdateCar(ctx context.Context, id int64, fields CarFields) 
 	return car, err
 }
 
-func (r *Repository) AddPhoto(ctx context.Context, carID int64, url string, position *int) (Photo, error) {
+func (r *Repository) AddPhoto(ctx context.Context, carPublicID string, url string, position *int) (Photo, error) {
 	var photo Photo
 	err := r.db.QueryRow(ctx,
 		`INSERT INTO car_photos (car_id, url, position)
 		 SELECT c.id, $2, COALESCE($3, (SELECT COALESCE(max(p.position) + 1, 0) FROM car_photos p WHERE p.car_id = c.id))
-		 FROM cars c WHERE c.id = $1
-		 RETURNING id, url, position`, carID, url, position).Scan(&photo.ID, &photo.URL, &photo.Position)
+		 FROM cars c WHERE c.public_id = $1
+		 RETURNING public_id::text, url, position`, carPublicID, url, position).Scan(&photo.ID, &photo.URL, &photo.Position)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Photo{}, ErrNotFound
 	}
 	return photo, err
 }
 
-func (r *Repository) DeletePhoto(ctx context.Context, carID, photoID int64) (string, error) {
+func (r *Repository) DeletePhoto(ctx context.Context, carPublicID, photoPublicID string) (string, error) {
 	var url string
-	err := r.db.QueryRow(ctx, `DELETE FROM car_photos WHERE id = $1 AND car_id = $2 RETURNING url`, photoID, carID).Scan(&url)
+	err := r.db.QueryRow(ctx, `DELETE FROM car_photos WHERE public_id = $1 AND car_id = (SELECT id FROM cars WHERE public_id = $2) RETURNING url`, photoPublicID, carPublicID).Scan(&url)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -312,47 +314,47 @@ func (r *Repository) CreateDriver(ctx context.Context, fields DriverFields) (Dri
 	return driver, mapLicenseError(err)
 }
 
-func (r *Repository) UpdateDriver(ctx context.Context, id int64, fields DriverFields) (Driver, error) {
+func (r *Repository) UpdateDriver(ctx context.Context, publicID string, fields DriverFields) (Driver, error) {
 	var driver Driver
 	err := r.db.QueryRow(ctx,
 		`UPDATE drivers AS d SET full_name = COALESCE($2, d.full_name), phone = COALESCE($3, d.phone),
 		        license_number = COALESCE($4, d.license_number), status = COALESCE($5, d.status)
-		 WHERE d.id = $1 RETURNING `+driverColumns,
-		id, fields.FullName, fields.Phone, fields.LicenseNumber, fields.Status).Scan(driverDests(&driver)...)
+		 WHERE d.public_id = $1 RETURNING `+driverColumns,
+		publicID, fields.FullName, fields.Phone, fields.LicenseNumber, fields.Status).Scan(driverDests(&driver)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Driver{}, ErrNotFound
 	}
 	return driver, mapLicenseError(err)
 }
 
-func (r *Repository) ListMaintenance(ctx context.Context, carID int64) ([]Block, error) {
-	return r.listBlocks(ctx, "maintenance_blocks", "car_id", "cars", carID)
+func (r *Repository) ListMaintenance(ctx context.Context, carPublicID string) ([]Block, error) {
+	return r.listBlocks(ctx, "maintenance_blocks", "car_id", "cars", carPublicID)
 }
 
-func (r *Repository) ListDriverBlocks(ctx context.Context, driverID int64) ([]Block, error) {
-	return r.listBlocks(ctx, "driver_blocks", "driver_id", "drivers", driverID)
+func (r *Repository) ListDriverBlocks(ctx context.Context, driverPublicID string) ([]Block, error) {
+	return r.listBlocks(ctx, "driver_blocks", "driver_id", "drivers", driverPublicID)
 }
 
-func (r *Repository) CreateMaintenance(ctx context.Context, carID int64, start, end time.Time, reason *string) (Block, error) {
+func (r *Repository) CreateMaintenance(ctx context.Context, carPublicID string, start, end time.Time, reason *string) (Block, error) {
 	return r.createBlock(ctx, blockTarget{
 		ownerTable: "cars", blockTable: "maintenance_blocks", ownerColumn: "car_id",
 		bookingColumn: "car_id", expireCar: true,
-	}, carID, start, end, reason)
+	}, carPublicID, start, end, reason)
 }
 
-func (r *Repository) CreateDriverBlock(ctx context.Context, driverID int64, start, end time.Time, reason *string) (Block, error) {
+func (r *Repository) CreateDriverBlock(ctx context.Context, driverPublicID string, start, end time.Time, reason *string) (Block, error) {
 	return r.createBlock(ctx, blockTarget{
 		ownerTable: "drivers", blockTable: "driver_blocks", ownerColumn: "driver_id",
 		bookingColumn: "driver_id", expireCar: false,
-	}, driverID, start, end, reason)
+	}, driverPublicID, start, end, reason)
 }
 
-func (r *Repository) DeleteMaintenance(ctx context.Context, carID, blockID int64) error {
-	return r.deleteBlock(ctx, "maintenance_blocks", "car_id", carID, blockID)
+func (r *Repository) DeleteMaintenance(ctx context.Context, carPublicID, blockPublicID string) error {
+	return r.deleteBlock(ctx, "maintenance_blocks", "car_id", "cars", carPublicID, blockPublicID)
 }
 
-func (r *Repository) DeleteDriverBlock(ctx context.Context, driverID, blockID int64) error {
-	return r.deleteBlock(ctx, "driver_blocks", "driver_id", driverID, blockID)
+func (r *Repository) DeleteDriverBlock(ctx context.Context, driverPublicID, blockPublicID string) error {
+	return r.deleteBlock(ctx, "driver_blocks", "driver_id", "drivers", driverPublicID, blockPublicID)
 }
 
 type blockTarget struct {
@@ -363,9 +365,10 @@ type blockTarget struct {
 	expireCar     bool
 }
 
-func (r *Repository) listBlocks(ctx context.Context, table, column, ownerTable string, ownerID int64) ([]Block, error) {
+func (r *Repository) listBlocks(ctx context.Context, table, column, ownerTable, ownerPublicID string) ([]Block, error) {
+	var ownerID int64
 	var exists bool
-	if err := r.db.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE id = $1)`, ownerTable), ownerID).Scan(&exists); err != nil {
+	if err := r.db.QueryRow(ctx, fmt.Sprintf(`SELECT COALESCE(max(id), 0), count(*) > 0 FROM %s WHERE public_id = $1`, ownerTable), ownerPublicID).Scan(&ownerID, &exists); err != nil {
 		return nil, err
 	}
 	if !exists {
@@ -373,7 +376,7 @@ func (r *Repository) listBlocks(ctx context.Context, table, column, ownerTable s
 	}
 
 	rows, err := r.db.Query(ctx,
-		fmt.Sprintf(`SELECT id, lower(period), upper(period), reason, created_at FROM %s WHERE %s = $1 ORDER BY lower(period), id`, table, column),
+		fmt.Sprintf(`SELECT public_id::text, lower(period), upper(period), reason, created_at FROM %s WHERE %s = $1 ORDER BY lower(period), id`, table, column),
 		ownerID)
 	if err != nil {
 		return nil, err
@@ -391,15 +394,15 @@ func (r *Repository) listBlocks(ctx context.Context, table, column, ownerTable s
 	return blocks, rows.Err()
 }
 
-func (r *Repository) createBlock(ctx context.Context, target blockTarget, ownerID int64, start, end time.Time, reason *string) (Block, error) {
+func (r *Repository) createBlock(ctx context.Context, target blockTarget, ownerPublicID string, start, end time.Time, reason *string) (Block, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return Block{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	var locked int64
-	err = tx.QueryRow(ctx, fmt.Sprintf(`SELECT id FROM %s WHERE id = $1 FOR UPDATE`, target.ownerTable), ownerID).Scan(&locked)
+	var ownerID int64
+	err = tx.QueryRow(ctx, fmt.Sprintf(`SELECT id FROM %s WHERE public_id = $1 FOR UPDATE`, target.ownerTable), ownerPublicID).Scan(&ownerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Block{}, ErrNotFound
 	}
@@ -442,7 +445,7 @@ func (r *Repository) createBlock(ctx context.Context, target blockTarget, ownerI
 
 	row := tx.QueryRow(ctx,
 		fmt.Sprintf(`INSERT INTO %s (%s, period, reason) VALUES ($1, daterange($2::date, $3::date, '[)'), $4)
-		 RETURNING id, lower(period), upper(period), reason, created_at`, target.blockTable, target.ownerColumn),
+		 RETURNING public_id::text, lower(period), upper(period), reason, created_at`, target.blockTable, target.ownerColumn),
 		ownerID, start, end, reason)
 	block, err := scanBlock(row)
 	var pgErr *pgconn.PgError
@@ -455,8 +458,8 @@ func (r *Repository) createBlock(ctx context.Context, target blockTarget, ownerI
 	return block, tx.Commit(ctx)
 }
 
-func (r *Repository) deleteBlock(ctx context.Context, table, column string, ownerID, blockID int64) error {
-	tag, err := r.db.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = $1 AND %s = $2`, table, column), blockID, ownerID)
+func (r *Repository) deleteBlock(ctx context.Context, table, column, ownerTable, ownerPublicID, blockPublicID string) error {
+	tag, err := r.db.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE public_id = $1 AND %s = (SELECT id FROM %s WHERE public_id = $2)`, table, column, ownerTable), blockPublicID, ownerPublicID)
 	if err != nil {
 		return err
 	}
@@ -478,13 +481,13 @@ func scanBlock(row pgx.Row) (Block, error) {
 }
 
 func carDests(car *Car) []any {
-	return []any{&car.ID, &car.Slug, &car.PlateNumber, &car.Brand, &car.Model, &car.Year, &car.Category,
+	return []any{&car.ID, &car.PublicID, &car.Slug, &car.PlateNumber, &car.Brand, &car.Model, &car.Year, &car.Category,
 		&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
 		&car.Description, &car.Status, &car.CreatedAt, &car.UpdatedAt}
 }
 
 func driverDests(driver *Driver) []any {
-	return []any{&driver.ID, &driver.FullName, &driver.Phone, &driver.LicenseNumber,
+	return []any{&driver.ID, &driver.PublicID, &driver.FullName, &driver.Phone, &driver.LicenseNumber,
 		&driver.Status, &driver.CreatedAt, &driver.UpdatedAt}
 }
 

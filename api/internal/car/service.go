@@ -30,7 +30,7 @@ type AvailabilityQuery struct {
 }
 
 type Availability struct {
-	CarID       int64              `json:"car_id"`
+	CarID       string             `json:"car_id"`
 	Unavailable []UnavailableRange `json:"unavailable"`
 }
 
@@ -87,7 +87,7 @@ func (s *Service) Availability(ctx context.Context, slug string, query Availabil
 	if to.Sub(from) > maxAvailabilityDays*24*time.Hour {
 		return Availability{}, platform.InvalidRequest(gin.H{"to": "range is limited to 366 days"})
 	}
-	carID, err := s.repo.FindIDBySlug(ctx, slug)
+	carID, publicID, err := s.repo.FindIDBySlug(ctx, slug)
 	if errors.Is(err, ErrNotFound) {
 		return Availability{}, platform.ErrNotFound
 	}
@@ -98,7 +98,7 @@ func (s *Service) Availability(ctx context.Context, slug string, query Availabil
 	if err != nil {
 		return Availability{}, err
 	}
-	return Availability{CarID: carID, Unavailable: ranges}, nil
+	return Availability{CarID: publicID, Unavailable: ranges}, nil
 }
 
 func parseRange(fromText, toText string) (time.Time, time.Time, error) {

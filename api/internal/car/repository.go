@@ -12,7 +12,8 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Summary struct {
-	ID             int64   `json:"id"`
+	ID             int64   `json:"-"`
+	PublicID       string  `json:"id"`
 	Slug           string  `json:"slug"`
 	Brand          string  `json:"brand"`
 	Model          string  `json:"model"`
@@ -58,7 +59,7 @@ type Repository struct {
 	db *pgxpool.Pool
 }
 
-const summaryColumns = `c.id, c.slug, c.brand, c.model, c.year, c.category, c.transmission,
+const summaryColumns = `c.id, c.public_id::text, c.slug, c.brand, c.model, c.year, c.category, c.transmission,
 	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee,
 	(SELECT p.url FROM car_photos p WHERE p.car_id = c.id ORDER BY p.position, p.id LIMIT 1)`
 
@@ -101,7 +102,7 @@ func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, in
 	total := 0
 	for rows.Next() {
 		var car Summary
-		if err := rows.Scan(&car.ID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
+		if err := rows.Scan(&car.ID, &car.PublicID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
 			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
 			&car.ThumbnailURL, &total); err != nil {
 			return nil, 0, err
@@ -122,7 +123,7 @@ func (r *Repository) FindBySlug(ctx context.Context, slug string) (Detail, error
 	err := r.db.QueryRow(ctx,
 		`SELECT `+summaryColumns+`, c.description
 		 FROM cars c WHERE c.slug = $1 AND c.status = 'active'`, slug).
-		Scan(&car.ID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
+		Scan(&car.ID, &car.PublicID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
 			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
 			&car.ThumbnailURL, &car.Description)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -150,14 +151,15 @@ func (r *Repository) FindBySlug(ctx context.Context, slug string) (Detail, error
 	return car, rows.Err()
 }
 
-func (r *Repository) FindIDBySlug(ctx context.Context, slug string) (int64, error) {
+func (r *Repository) FindIDBySlug(ctx context.Context, slug string) (int64, string, error) {
 	var id int64
+	var publicID string
 	err := r.db.QueryRow(ctx,
-		`SELECT id FROM cars WHERE slug = $1 AND status = 'active'`, slug).Scan(&id)
+		`SELECT id, public_id::text FROM cars WHERE slug = $1 AND status = 'active'`, slug).Scan(&id, &publicID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrNotFound
+		return 0, "", ErrNotFound
 	}
-	return id, err
+	return id, publicID, err
 }
 
 func (r *Repository) Unavailable(ctx context.Context, carID int64, from, to time.Time) ([]UnavailableRange, error) {

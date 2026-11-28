@@ -12,6 +12,8 @@ info:
       programs; `message` is for humans; `details` maps field names to what is wrong.
     - Dates are `YYYY-MM-DD` and half-open: a rental of `[start_date, end_date)` does not occupy `end_date`.
     - Timestamps are RFC 3339. Money is an integer amount of rupiah.
+    - Every resource id is a random UUID (`id`, `car_id`, `driver_id`, ...). Sequential database ids are never exposed, so
+      ids cannot be guessed or counted. A malformed id in a path answers `404`; in a body or query it answers `400`.
     - Authentication uses `Authorization: Bearer <access token>` from `POST /auth/login`.
     - Each protected operation lists the permission it needs in `x-permission`. Roles map to permissions in
       `internal/platform/permission.go`.
@@ -573,7 +575,7 @@ paths:
       security: [{bearerAuth: []}]
       parameters:
         - {name: status, in: query, schema: {$ref: '#/components/schemas/BookingStatus'}}
-        - {name: car_id, in: query, schema: {type: integer, minimum: 1}}
+        - {name: car_id, in: query, schema: {type: string, format: uuid}}
         - {name: from, in: query, description: "Bookings overlapping [from, to). Must be sent together with `to`.", schema: {type: string, format: date}}
         - {name: to, in: query, schema: {type: string, format: date}}
         - {name: q, in: query, description: "Case-insensitive match on booking code, customer name or email.", schema: {type: string, maxLength: 100}}
@@ -784,9 +786,9 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
-    Id: {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
-    PhotoId: {name: photo_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
-    BlockId: {name: block_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    PhotoId: {name: photo_id, in: path, required: true, schema: {type: string, format: uuid}}
+    BlockId: {name: block_id, in: path, required: true, schema: {type: string, format: uuid}}
     Slug: {name: slug, in: path, required: true, schema: {type: string}}
     Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
     PerPage: {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
@@ -866,7 +868,7 @@ components:
       type: object
       required: [id, email, full_name, phone, role, email_verified]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         email: {type: string}
         full_name: {type: string}
         phone: {type: string, nullable: true}
@@ -946,7 +948,7 @@ components:
       type: object
       required: [id, slug, brand, model, year, category, transmission, seats, fuel_type, daily_rate, driver_daily_fee, thumbnail_url]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         slug: {type: string}
         brand: {type: string}
         model: {type: string}
@@ -993,14 +995,14 @@ components:
           type: object
           required: [car_id, unavailable]
           properties:
-            car_id: {type: integer, format: int64}
+            car_id: {type: string, format: uuid}
             unavailable: {type: array, items: {$ref: '#/components/schemas/UnavailableRange'}}
 
     CreateBookingRequest:
       type: object
       required: [car_id, rental_type, start_date, end_date]
       properties:
-        car_id: {type: integer, format: int64, minimum: 1}
+        car_id: {type: string, format: uuid}
         rental_type: {$ref: '#/components/schemas/RentalType'}
         start_date: {$ref: '#/components/schemas/Date'}
         end_date: {$ref: '#/components/schemas/Date'}
@@ -1008,11 +1010,11 @@ components:
       type: object
       required: [id, code, status, car_id, driver_id, rental_type, start_date, end_date, days, daily_rate, driver_daily_fee, total_amount, hold_expires_at, created_at]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         code: {type: string, example: RC-20261127-X7K2AB}
         status: {$ref: '#/components/schemas/BookingStatus'}
-        car_id: {type: integer, format: int64}
-        driver_id: {type: integer, format: int64, nullable: true}
+        car_id: {type: string, format: uuid}
+        driver_id: {type: string, format: uuid, nullable: true}
         rental_type: {$ref: '#/components/schemas/RentalType'}
         start_date: {$ref: '#/components/schemas/Date'}
         end_date: {$ref: '#/components/schemas/Date'}
@@ -1110,7 +1112,7 @@ components:
       type: object
       required: [id, slug, plate_number, brand, model, year, category, transmission, seats, fuel_type, daily_rate, driver_daily_fee, description, status, created_at, updated_at]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         slug: {type: string}
         plate_number: {type: string}
         brand: {type: string}
@@ -1130,7 +1132,7 @@ components:
       type: object
       required: [id, url, position]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         url: {type: string}
         position: {type: integer}
     AdminCarDetail:
@@ -1191,7 +1193,7 @@ components:
       type: object
       required: [id, start_date, end_date, reason, created_at]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         start_date: {$ref: '#/components/schemas/Date'}
         end_date: {$ref: '#/components/schemas/Date'}
         reason: {type: string, nullable: true}
@@ -1209,7 +1211,7 @@ components:
       type: object
       required: [id, full_name, phone, license_number, status, created_at, updated_at]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         full_name: {type: string}
         phone: {type: string}
         license_number: {type: string}
@@ -1243,7 +1245,7 @@ components:
       type: object
       required: [id, full_name, email, phone]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         full_name: {type: string}
         email: {type: string}
         phone: {type: string, nullable: true}
@@ -1267,7 +1269,7 @@ components:
       type: object
       required: [id, order_id, status, gross_amount, refund_amount, payment_type, paid_at, created_at]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         order_id: {type: string}
         status: {$ref: '#/components/schemas/PaymentStatus'}
         gross_amount: {type: integer, format: int64}
@@ -1283,7 +1285,7 @@ components:
         odometer_km: {type: integer}
         fuel_level: {type: integer, minimum: 0, maximum: 100}
         notes: {type: string, nullable: true}
-        handled_by: {type: integer, format: int64, nullable: true}
+        handled_by: {type: string, format: uuid, nullable: true}
         handled_at: {type: string, format: date-time}
     AdminEvent:
       type: object
@@ -1291,14 +1293,14 @@ components:
       properties:
         from_status: {type: string, nullable: true}
         to_status: {type: string}
-        actor_id: {type: integer, format: int64, nullable: true}
+        actor_id: {type: string, format: uuid, nullable: true}
         note: {type: string, nullable: true}
         created_at: {type: string, format: date-time}
     AdminDriver:
       type: object
       required: [id, full_name, phone]
       properties:
-        id: {type: integer, format: int64}
+        id: {type: string, format: uuid}
         full_name: {type: string}
         phone: {type: string}
     AdminBookingDetail:
@@ -1309,7 +1311,7 @@ components:
           properties:
             late_fee: {type: integer, format: int64}
             cancel_reason: {type: string, nullable: true}
-            cancelled_by: {type: integer, format: int64, nullable: true}
+            cancelled_by: {type: string, format: uuid, nullable: true}
             cancelled_at: {type: string, format: date-time, nullable: true}
             needs_review: {type: boolean}
             car: {$ref: '#/components/schemas/CarBrief'}
@@ -1351,7 +1353,7 @@ components:
       type: object
       required: [driver_id]
       properties:
-        driver_id: {type: integer, format: int64, minimum: 1}
+        driver_id: {type: string, format: uuid}
     RecordRefundRequest:
       type: object
       required: [refund_amount]
@@ -1362,7 +1364,7 @@ components:
       type: object
       required: [payment_id, status, gross_amount, refund_amount]
       properties:
-        payment_id: {type: integer, format: int64}
+        payment_id: {type: string, format: uuid}
         status: {type: string, enum: [refunded]}
         gross_amount: {type: integer, format: int64}
         refund_amount: {type: integer, format: int64}
@@ -1411,7 +1413,7 @@ components:
       type: object
       required: [car_id, slug, brand, model, plate_number, status, used_days, maintenance_days, available_days, utilization_percent]
       properties:
-        car_id: {type: integer, format: int64}
+        car_id: {type: string, format: uuid}
         slug: {type: string}
         brand: {type: string}
         model: {type: string}
@@ -1441,7 +1443,7 @@ components:
       type: object
       required: [car_id, slug, brand, model, revenue, bookings, days]
       properties:
-        car_id: {type: integer, format: int64}
+        car_id: {type: string, format: uuid}
         slug: {type: string}
         brand: {type: string}
         model: {type: string}

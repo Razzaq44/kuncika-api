@@ -1,0 +1,8 @@
+ALTER TABLE payments DROP COLUMN IF EXISTS public_id;
+ALTER TABLE bookings DROP COLUMN IF EXISTS public_id;
+ALTER TABLE driver_blocks DROP COLUMN IF EXISTS public_id;
+ALTER TABLE maintenance_blocks DROP COLUMN IF EXISTS public_id;
+ALTER TABLE drivers DROP COLUMN IF EXISTS public_id;
+ALTER TABLE car_photos DROP COLUMN IF EXISTS public_id;
+ALTER TABLE cars DROP COLUMN IF EXISTS public_id;
+ALTER TABLE users DROP COLUMN IF EXISTS public_id;

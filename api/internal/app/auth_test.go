@@ -1,6 +1,9 @@
 package app_test
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +34,7 @@ func TestRegister(t *testing.T) {
 		if r.get("data", "password_hash") != nil || r.get("data", "password") != nil {
 			t.Fatal("the response must not contain a password or hash")
 		}
-		hash := scalar[string](t, "SELECT password_hash FROM users WHERE id = $1", r.num("data", "id"))
+		hash := scalar[string](t, "SELECT password_hash FROM users WHERE id = $1", r.dbID("users"))
 		if hash == testPass || !strings.HasPrefix(hash, "$2") {
 			t.Fatalf("the password must be stored as bcrypt, got %q", hash)
 		}
@@ -135,11 +138,13 @@ func TestAccessTokenValidation(t *testing.T) {
 	reset(t)
 	id, valid := newUser(t, "budi@example.com", "customer")
 
-	expired, _ := platform.NewAccessToken(testSecret, id, "customer", -time.Minute)
-	otherSecret, _ := platform.NewAccessToken("other-secret", id, "customer", time.Minute)
+	expired, _ := platform.NewAccessToken(testSecret, publicOf("users", id), "customer", -time.Minute)
+	otherSecret, _ := platform.NewAccessToken("other-secret", publicOf("users", id), "customer", time.Minute)
 	noneAlg, _ := jwt.NewWithClaims(jwt.SigningMethodNone, platform.Claims{
 		Role: "admin", RegisteredClaims: jwt.RegisteredClaims{Subject: "1"},
 	}).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	unknownUser, _ := platform.NewAccessToken(testSecret, "0b9c3b0e-6f0b-4c6f-8a52-3d2f9a1e7c11", "admin", time.Minute)
+	numericSubject, _ := platform.NewAccessToken(testSecret, strconv.FormatInt(id, 10), "customer", time.Minute)
 	badSubject, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, platform.Claims{
 		Role: "customer", RegisteredClaims: jwt.RegisteredClaims{Subject: "abc", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 	}).SignedString([]byte(testSecret))
@@ -150,7 +155,9 @@ func TestAccessTokenValidation(t *testing.T) {
 		"different secret":     otherSecret,
 		"alg none":             noneAlg,
 		"subject is not an id": badSubject,
-		"garbage":              "not-a-token",
+		"a well formed id that belongs to nobody": unknownUser,
+		"an old style numeric subject":            numericSubject,
+		"garbage":                                 "not-a-token",
 	}
 	for name, token := range rejected {
 		t.Run(name, func(t *testing.T) {
@@ -175,7 +182,7 @@ func TestAccessTokenValidation(t *testing.T) {
 	t.Run("a valid token is accepted", func(t *testing.T) {
 		r := call(t, "GET", "/me", valid, nil)
 		expectStatus(t, r, 200)
-		eq(t, r.num("data", "id"), id, "id")
+		eq(t, r.str("data", "id"), publicOf("users", id), "id")
 	})
 }
 
@@ -263,4 +270,36 @@ func TestRefreshAndLogout(t *testing.T) {
 		eq(t, r.str("data", "user", "role"), "admin", "role in the response")
 		eq(t, call(t, "GET", "/me", r.str("data", "access_token"), nil).str("data", "role"), "admin", "role in the new token")
 	})
+}
+
+func TestRoleChangesApplyToExistingTokens(t *testing.T) {
+	reset(t)
+	id, token := newUser(t, "budi@example.com", "customer")
+	expectError(t, call(t, "GET", "/admin/cars", token, nil), 403, "forbidden")
+
+	mustExec(t, "UPDATE users SET role = 'admin' WHERE id = $1", id)
+	expectStatus(t, call(t, "GET", "/admin/cars", token, nil), 200)
+	eq(t, call(t, "GET", "/me", token, nil).str("data", "role"), "admin", "the role is read from the database, not the token")
+
+	mustExec(t, "UPDATE users SET role = 'customer' WHERE id = $1", id)
+	expectError(t, call(t, "GET", "/admin/cars", token, nil), 403, "forbidden")
+}
+
+func TestAccessTokenDoesNotContainTheDatabaseID(t *testing.T) {
+	reset(t)
+	id, _ := newUser(t, "budi@example.com", "customer")
+	pair := call(t, "POST", "/auth/login", "", map[string]any{"email": "budi@example.com", "password": testPass})
+	parts := strings.Split(pair.str("data", "access_token"), ".")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, claims["sub"], any(publicOf("users", id)), "the subject is the public id")
+	if strings.Contains(string(payload), `"sub":"`+strconv.FormatInt(id, 10)+`"`) {
+		t.Fatal("the token must not carry the sequential id")
+	}
 }

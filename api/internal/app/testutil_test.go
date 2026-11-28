@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -252,7 +253,7 @@ func newUnverifiedUser(t *testing.T, email, role string) (int64, string) {
 		"email": email, "password": testPass, "full_name": "Test " + email,
 	})
 	expectStatus(t, r, 201)
-	id := r.num("data", "id")
+	id := r.dbID("users")
 	if role != "customer" {
 		mustExec(t, "UPDATE users SET role = $1 WHERE id = $2", role, id)
 	}
@@ -283,7 +284,7 @@ func newDriver(t *testing.T, name string) int64 {
 func book(t *testing.T, token string, carID int64, rentalType string, startOffset, endOffset int) response {
 	t.Helper()
 	return call(t, "POST", "/bookings", token, map[string]any{
-		"car_id": carID, "rental_type": rentalType,
+		"car_id": publicOf("cars", carID), "rental_type": rentalType,
 		"start_date": day(startOffset), "end_date": day(endOffset),
 	})
 }
@@ -323,7 +324,7 @@ func confirmedBooking(t *testing.T, token string, carID int64, startOffset, endO
 	t.Helper()
 	r := book(t, token, carID, "self_drive", startOffset, endOffset)
 	expectStatus(t, r, 201)
-	id := r.num("data", "id")
+	id := r.dbID("bookings")
 	setStatus(t, id, "confirmed")
 	addPayment(t, id, gross, "paid")
 	return id
@@ -346,7 +347,7 @@ func bookConfirmed(t *testing.T, token string, carID int64, rentalType string, s
 	t.Helper()
 	r := book(t, token, carID, rentalType, startOffset, endOffset)
 	if r.status == 201 {
-		setStatus(t, r.num("data", "id"), "confirmed")
+		setStatus(t, r.dbID("bookings"), "confirmed")
 	}
 	return r
 }
@@ -396,4 +397,27 @@ func send(router http.Handler, method, path, token, remoteAddr string, headers m
 	var body map[string]any
 	_ = json.Unmarshal(recorder.Body.Bytes(), &body)
 	return recorder, body
+}
+
+const missingID = "00000000-0000-4000-8000-000000000000"
+
+func publicOf(table string, id int64) string {
+	var publicID string
+	err := testPool.QueryRow(context.Background(), "SELECT public_id::text FROM "+table+" WHERE id = $1", id).Scan(&publicID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return missingID
+	}
+	if err != nil {
+		panic(fmt.Sprintf("public id of %s %d: %v", table, id, err))
+	}
+	return publicID
+}
+
+func (r response) dbID(table string) int64 {
+	var id int64
+	err := testPool.QueryRow(context.Background(), "SELECT id FROM "+table+" WHERE public_id = $1", r.str("data", "id")).Scan(&id)
+	if err != nil {
+		panic(fmt.Sprintf("%s %q is not in the database: %v (body %v)", table, r.str("data", "id"), err, r.body))
+	}
+	return id
 }

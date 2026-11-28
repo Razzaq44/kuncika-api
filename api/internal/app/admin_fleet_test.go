@@ -23,7 +23,7 @@ func carBody(overrides map[string]any) map[string]any {
 }
 
 func adminCarPath(id int64) string {
-	return fmt.Sprintf("/admin/cars/%d", id)
+	return "/admin/cars/" + publicOf("cars", id)
 }
 
 func TestAdminRoutesRequireAdminPermissions(t *testing.T) {
@@ -44,24 +44,24 @@ func TestAdminRoutesRequireAdminPermissions(t *testing.T) {
 		{"GET", adminCarPath(carID), nil},
 		{"PATCH", adminCarPath(carID), map[string]any{"seats": 5}},
 		{"POST", adminCarPath(carID) + "/photos", map[string]any{"url": "https://img/a.jpg"}},
-		{"DELETE", adminCarPath(carID) + "/photos/1", nil},
+		{"DELETE", adminCarPath(carID) + "/photos/" + missingID, nil},
 		{"GET", adminCarPath(carID) + "/maintenance", nil},
 		{"POST", adminCarPath(carID) + "/maintenance", map[string]any{"start_date": day(50), "end_date": day(51)}},
-		{"DELETE", adminCarPath(carID) + "/maintenance/1", nil},
+		{"DELETE", adminCarPath(carID) + "/maintenance/" + missingID, nil},
 		{"GET", "/admin/drivers", nil},
 		{"POST", "/admin/drivers", map[string]any{"full_name": "X", "phone": "1", "license_number": "L1"}},
-		{"PATCH", fmt.Sprintf("/admin/drivers/%d", driverID), map[string]any{"phone": "2"}},
-		{"GET", fmt.Sprintf("/admin/drivers/%d/blocks", driverID), nil},
-		{"POST", fmt.Sprintf("/admin/drivers/%d/blocks", driverID), map[string]any{"start_date": day(50), "end_date": day(51)}},
-		{"DELETE", fmt.Sprintf("/admin/drivers/%d/blocks/1", driverID), nil},
+		{"PATCH", "/admin/drivers/" + publicOf("drivers", driverID), map[string]any{"phone": "2"}},
+		{"GET", "/admin/drivers/" + publicOf("drivers", driverID) + "/blocks", nil},
+		{"POST", "/admin/drivers/" + publicOf("drivers", driverID) + "/blocks", map[string]any{"start_date": day(50), "end_date": day(51)}},
+		{"DELETE", "/admin/drivers/" + publicOf("drivers", driverID) + "/blocks/" + missingID, nil},
 		{"GET", "/admin/bookings", nil},
-		{"GET", fmt.Sprintf("/admin/bookings/%d", bookingID), nil},
-		{"POST", fmt.Sprintf("/admin/bookings/%d/pickup", bookingID), map[string]any{"odometer_km": 1, "fuel_level": 50}},
-		{"POST", fmt.Sprintf("/admin/bookings/%d/return", bookingID), map[string]any{"odometer_km": 1, "fuel_level": 50}},
-		{"POST", fmt.Sprintf("/admin/bookings/%d/complete", bookingID), nil},
-		{"POST", fmt.Sprintf("/admin/bookings/%d/cancel", bookingID), nil},
-		{"POST", fmt.Sprintf("/admin/bookings/%d/refund", bookingID), map[string]any{"refund_amount": 1}},
-		{"PATCH", fmt.Sprintf("/admin/bookings/%d/driver", bookingID), map[string]any{"driver_id": driverID}},
+		{"GET", "/admin/bookings/" + publicOf("bookings", bookingID) + "", nil},
+		{"POST", "/admin/bookings/" + publicOf("bookings", bookingID) + "/pickup", map[string]any{"odometer_km": 1, "fuel_level": 50}},
+		{"POST", "/admin/bookings/" + publicOf("bookings", bookingID) + "/return", map[string]any{"odometer_km": 1, "fuel_level": 50}},
+		{"POST", "/admin/bookings/" + publicOf("bookings", bookingID) + "/complete", nil},
+		{"POST", "/admin/bookings/" + publicOf("bookings", bookingID) + "/cancel", nil},
+		{"POST", "/admin/bookings/" + publicOf("bookings", bookingID) + "/refund", map[string]any{"refund_amount": 1}},
+		{"PATCH", "/admin/bookings/" + publicOf("bookings", bookingID) + "/driver", map[string]any{"driver_id": publicOf("drivers", driverID)}},
 	}
 	for _, route := range routes {
 		name := route.method + " " + route.path
@@ -233,7 +233,7 @@ func TestAdminUpdateCar(t *testing.T) {
 	_, customer := newUser(t, "budi@example.com", "customer")
 	created := call(t, "POST", "/admin/cars", admin, carBody(nil))
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("cars")
 	other := call(t, "POST", "/admin/cars", admin, carBody(map[string]any{"plate_number": "B 9 ZZZ", "model": "Brio"}))
 	expectStatus(t, other, 201)
 	_ = userID
@@ -285,7 +285,7 @@ func TestAdminUpdateCar(t *testing.T) {
 		expectStatus(t, booked, 201)
 		eq(t, booked.num("data", "daily_rate"), 400000, "rate at booking time")
 		expectStatus(t, call(t, "PATCH", adminCarPath(id), admin, map[string]any{"daily_rate": 999000}), 200)
-		detail := call(t, "GET", detailPath(booked.num("data", "id")), customer, nil)
+		detail := call(t, "GET", detailPath(booked.dbID("bookings")), customer, nil)
 		eq(t, detail.num("data", "daily_rate"), 400000, "booking rate")
 		eq(t, detail.num("data", "total_amount"), 800000, "total bookings")
 	})
@@ -342,12 +342,13 @@ func TestAdminPhotos(t *testing.T) {
 		expectError(t, call(t, "POST", "/admin/cars/abc/photos", admin, map[string]any{"url": "https://a/b.jpg"}), 404, "not_found")
 	})
 	t.Run("delete a photo", func(t *testing.T) {
-		id := first.num("data", "id")
-		expectError(t, call(t, "DELETE", fmt.Sprintf("%s/photos/%d", adminCarPath(otherID), id), admin, nil), 404, "not_found")
+		id := first.dbID("car_photos")
+		photoPublicID := first.str("data", "id")
+		expectError(t, call(t, "DELETE", adminCarPath(otherID)+"/photos/"+photoPublicID, admin, nil), 404, "not_found")
 		eq(t, scalar[int](t, "SELECT count(*) FROM car_photos WHERE id = $1", id), 1, "another car's photo is not deleted")
-		r := call(t, "DELETE", fmt.Sprintf("%s/photos/%d", adminCarPath(carID), id), admin, nil)
+		r := call(t, "DELETE", adminCarPath(carID)+"/photos/"+photoPublicID, admin, nil)
 		eq(t, r.status, 204, "status")
-		expectError(t, call(t, "DELETE", fmt.Sprintf("%s/photos/%d", adminCarPath(carID), id), admin, nil), 404, "not_found")
+		expectError(t, call(t, "DELETE", adminCarPath(carID)+"/photos/"+photoPublicID, admin, nil), 404, "not_found")
 		expectError(t, call(t, "DELETE", adminCarPath(carID)+"/photos/abc", admin, nil), 404, "not_found")
 		eq(t, call(t, "GET", "/cars/avanza", "", nil).length("data", "photos"), 2, "number of public photos")
 	})
@@ -366,7 +367,7 @@ func TestAdminDrivers(t *testing.T) {
 	eq(t, r.str("data", "full_name"), "Andi Wijaya", "name is trimmed")
 	eq(t, r.str("data", "license_number"), "SIM-001", "SIM dinormalkan")
 	eq(t, r.str("data", "status"), "active", "default status")
-	andi := r.num("data", "id")
+	andi := r.dbID("drivers")
 	expectStatus(t, create("Budi", "0812", "SIM-002"), 201)
 	expectStatus(t, create("Citra", "0813", "SIM-003"), 201)
 	_ = userID
@@ -401,7 +402,7 @@ func TestAdminDrivers(t *testing.T) {
 		expectError(t, call(t, "GET", "/admin/drivers?status=x", admin, nil), 400, "invalid_request")
 	})
 	t.Run("update data", func(t *testing.T) {
-		path := fmt.Sprintf("/admin/drivers/%d", andi)
+		path := "/admin/drivers/" + publicOf("drivers", andi)
 		r := call(t, "PATCH", path, admin, map[string]any{"phone": "0899", "license_number": "sim-009"})
 		expectStatus(t, r, 200)
 		eq(t, r.str("data", "phone"), "0899", "phone")
@@ -413,7 +414,7 @@ func TestAdminDrivers(t *testing.T) {
 		expectError(t, call(t, "PATCH", path, admin, map[string]any{"full_name": ""}), 400, "invalid_request")
 		expectError(t, call(t, "PATCH", path, admin, map[string]any{"license_number": " "}), 400, "invalid_request")
 		expectError(t, call(t, "PATCH", path, admin, map[string]any{"status": "x"}), 400, "invalid_request")
-		expectError(t, call(t, "PATCH", "/admin/drivers/99999", admin, map[string]any{"phone": "1"}), 404, "not_found")
+		expectError(t, call(t, "PATCH", "/admin/drivers/"+missingID+"", admin, map[string]any{"phone": "1"}), 404, "not_found")
 		expectError(t, call(t, "PATCH", "/admin/drivers/abc", admin, map[string]any{"phone": "1"}), 404, "not_found")
 	})
 	t.Run("deactivating a driver does not cancel existing bookings", func(t *testing.T) {
@@ -421,8 +422,8 @@ func TestAdminDrivers(t *testing.T) {
 		mustExec(t, "UPDATE drivers SET status = 'inactive' WHERE id <> $1", andi)
 		booked := book(t, customer, carID, "with_driver", 5, 7)
 		expectStatus(t, booked, 201)
-		expectStatus(t, call(t, "PATCH", fmt.Sprintf("/admin/drivers/%d", andi), admin, map[string]any{"status": "inactive"}), 200)
-		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", booked.num("data", "id")), "held", "booking status")
+		expectStatus(t, call(t, "PATCH", "/admin/drivers/"+publicOf("drivers", andi), admin, map[string]any{"status": "inactive"}), 200)
+		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", booked.dbID("bookings")), "held", "booking status")
 		expectError(t, book(t, customer, carID, "with_driver", 20, 22), 409, "driver_unavailable")
 	})
 }
@@ -495,16 +496,16 @@ func TestAdminMaintenance(t *testing.T) {
 				t.Fatal("the list must be ordered by start_date")
 			}
 		}
-		id := list.num("data", 0, "id")
+		id := list.str("data", 0, "id")
 		otherCar := newCar(t, "brio", 250000, 0)
-		expectError(t, call(t, "DELETE", fmt.Sprintf("%s/maintenance/%d", adminCarPath(otherCar), id), admin, nil), 404, "not_found")
-		eq(t, call(t, "DELETE", fmt.Sprintf("%s/%d", path, id), admin, nil).status, 204, "delete")
-		expectError(t, call(t, "DELETE", fmt.Sprintf("%s/%d", path, id), admin, nil), 404, "not_found")
+		expectError(t, call(t, "DELETE", adminCarPath(otherCar)+"/maintenance/"+id, admin, nil), 404, "not_found")
+		eq(t, call(t, "DELETE", path+"/"+id, admin, nil).status, 204, "delete")
+		expectError(t, call(t, "DELETE", path+"/"+id, admin, nil), 404, "not_found")
 		expectError(t, call(t, "DELETE", path+"/abc", admin, nil), 404, "not_found")
 	})
 	t.Run("after deletion the schedule can be booked", func(t *testing.T) {
-		id := scalar[int64](t, "SELECT id FROM maintenance_blocks WHERE car_id = $1 AND lower(period) = $2::date", carID, day(10))
-		eq(t, call(t, "DELETE", fmt.Sprintf("%s/%d", path, id), admin, nil).status, 204, "delete")
+		id := scalar[string](t, "SELECT public_id::text FROM maintenance_blocks WHERE car_id = $1 AND lower(period) = $2::date", carID, day(10))
+		eq(t, call(t, "DELETE", path+"/"+id, admin, nil).status, 204, "delete")
 		expectStatus(t, book(t, customer, carID, "self_drive", 10, 12), 201)
 	})
 	t.Run("car does not exist", func(t *testing.T) {
@@ -568,7 +569,7 @@ func TestAdminDriverBlocks(t *testing.T) {
 	_, admin := newUser(t, "admin@example.com", "admin")
 	driverID := newDriver(t, "Andi")
 	carID := newCar(t, "avanza", 350000, 150000)
-	path := fmt.Sprintf("/admin/drivers/%d/blocks", driverID)
+	path := "/admin/drivers/" + publicOf("drivers", driverID) + "/blocks"
 	create := func(start, end int) response {
 		return call(t, "POST", path, admin, map[string]any{"start_date": day(start), "end_date": day(end), "reason": "Leave"})
 	}
@@ -576,7 +577,7 @@ func TestAdminDriverBlocks(t *testing.T) {
 	r := create(10, 13)
 	expectStatus(t, r, 201)
 	eq(t, r.str("data", "reason"), "Leave", "reason")
-	blockID := r.num("data", "id")
+	blockID := r.str("data", "id")
 
 	t.Run("leave blocks driver allocation", func(t *testing.T) {
 		expectError(t, book(t, owner, carID, "with_driver", 11, 12), 409, "driver_unavailable")
@@ -588,7 +589,7 @@ func TestAdminDriverBlocks(t *testing.T) {
 		expectStatus(t, create(8, 10), 201)
 	})
 	t.Run("conflict with an active booking of the driver", func(t *testing.T) {
-		expectStatus(t, call(t, "DELETE", fmt.Sprintf("%s/%d", path, blockID), admin, nil), 204)
+		expectStatus(t, call(t, "DELETE", path+"/"+blockID, admin, nil), 204)
 		busy := bookConfirmed(t, owner, carID, "with_driver", 30, 33)
 		expectStatus(t, busy, 201)
 		code := busy.str("data", "code")
@@ -603,9 +604,9 @@ func TestAdminDriverBlocks(t *testing.T) {
 		if list.length("data") < 2 {
 			t.Fatalf("the list is too short: %v", list.body)
 		}
-		expectError(t, call(t, "DELETE", fmt.Sprintf("/admin/drivers/99999/blocks/%d", blockID), admin, nil), 404, "not_found")
-		expectError(t, call(t, "GET", "/admin/drivers/99999/blocks", admin, nil), 404, "not_found")
-		expectError(t, call(t, "POST", "/admin/drivers/99999/blocks", admin, map[string]any{"start_date": day(1), "end_date": day(2)}), 404, "not_found")
+		expectError(t, call(t, "DELETE", "/admin/drivers/"+missingID+"/blocks/"+blockID, admin, nil), 404, "not_found")
+		expectError(t, call(t, "GET", "/admin/drivers/"+missingID+"/blocks", admin, nil), 404, "not_found")
+		expectError(t, call(t, "POST", "/admin/drivers/"+missingID+"/blocks", admin, map[string]any{"start_date": day(1), "end_date": day(2)}), 404, "not_found")
 		expectError(t, call(t, "POST", path, admin, map[string]any{"start_date": day(5), "end_date": day(5)}), 400, "invalid_request")
 		expectError(t, call(t, "DELETE", path+"/abc", admin, nil), 404, "not_found")
 	})

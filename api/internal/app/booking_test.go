@@ -31,7 +31,7 @@ func TestCreateBookingSuccess(t *testing.T) {
 		eq(t, r.num("data", "total_amount"), 1050000, "total_amount")
 		eq(t, r.str("data", "start_date"), day(5), "start_date")
 		eq(t, r.str("data", "end_date"), day(8), "end_date")
-		eq(t, r.num("data", "car_id"), carID, "car_id")
+		eq(t, r.str("data", "car_id"), publicOf("cars", carID), "car_id")
 		if r.get("data", "driver_id") != nil {
 			t.Fatal("driver_id must be null")
 		}
@@ -45,7 +45,7 @@ func TestCreateBookingSuccess(t *testing.T) {
 		if wait := expiry.Sub(before); wait < 14*time.Minute+30*time.Second || wait > 15*time.Minute+30*time.Second {
 			t.Fatalf("the hold must be ~15 minutes, got %s", wait)
 		}
-		id := r.num("data", "id")
+		id := r.dbID("bookings")
 		eq(t, eventCount(t, id, "", "held"), 1, "event null->held")
 		eq(t, scalar[int64](t, "SELECT actor_id FROM booking_events WHERE booking_id = $1", id), userID, "actor_id")
 		eq(t, scalar[int64](t, "SELECT user_id FROM bookings WHERE id = $1", id), userID, "owner")
@@ -55,7 +55,7 @@ func TestCreateBookingSuccess(t *testing.T) {
 		driverID := newDriver(t, "Andi")
 		r := book(t, token, carID, "with_driver", 20, 22)
 		expectStatus(t, r, 201)
-		eq(t, r.num("data", "driver_id"), driverID, "driver_id")
+		eq(t, r.str("data", "driver_id"), publicOf("drivers", driverID), "driver_id")
 		eq(t, r.num("data", "driver_daily_fee"), 150000, "driver_daily_fee")
 		eq(t, r.num("data", "total_amount"), 1000000, "2 days x (350000 + 150000)")
 	})
@@ -81,18 +81,20 @@ func TestCreateBookingValidation(t *testing.T) {
 		body  any
 		field string
 	}{
-		{"start date in the past", map[string]any{"car_id": carID, "rental_type": "self_drive", "start_date": day(-1), "end_date": day(2)}, "start_date"},
-		{"end equals start", map[string]any{"car_id": carID, "rental_type": "self_drive", "start_date": day(5), "end_date": day(5)}, "end_date"},
-		{"end before start", map[string]any{"car_id": carID, "rental_type": "self_drive", "start_date": day(6), "end_date": day(5)}, "end_date"},
-		{"wrong rental_type", map[string]any{"car_id": carID, "rental_type": "rent", "start_date": day(5), "end_date": day(6)}, "rental_type"},
-		{"blank rental_type", map[string]any{"car_id": carID, "start_date": day(5), "end_date": day(6)}, "rental_type"},
+		{"start date in the past", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "start_date": day(-1), "end_date": day(2)}, "start_date"},
+		{"end equals start", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "start_date": day(5), "end_date": day(5)}, "end_date"},
+		{"end before start", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "start_date": day(6), "end_date": day(5)}, "end_date"},
+		{"wrong rental_type", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "rent", "start_date": day(5), "end_date": day(6)}, "rental_type"},
+		{"blank rental_type", map[string]any{"car_id": publicOf("cars", carID), "start_date": day(5), "end_date": day(6)}, "rental_type"},
 		{"blank car_id", map[string]any{"rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "car_id"},
-		{"zero car_id", map[string]any{"car_id": 0, "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "car_id"},
-		{"negative car_id", map[string]any{"car_id": -3, "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "car_id"},
-		{"blank start_date", map[string]any{"car_id": carID, "rental_type": "self_drive", "end_date": day(6)}, "start_date"},
-		{"wrong date format", map[string]any{"car_id": carID, "rental_type": "self_drive", "start_date": "05-12-2027", "end_date": day(6)}, "start_date"},
-		{"a date that does not exist on the calendar", map[string]any{"car_id": carID, "rental_type": "self_drive", "start_date": "2027-02-30", "end_date": "2027-03-02"}, "start_date"},
-		{"car_id is a string", map[string]any{"car_id": "abc", "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "body"},
+		{"zero car_id", map[string]any{"car_id": 0, "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "body"},
+		{"negative car_id", map[string]any{"car_id": -3, "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "body"},
+		{"a sequential number as a string", map[string]any{"car_id": "1", "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "car_id"},
+		{"a uuid with braces", map[string]any{"car_id": "{" + publicOf("cars", carID) + "}", "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "car_id"},
+		{"blank start_date", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "end_date": day(6)}, "start_date"},
+		{"wrong date format", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "start_date": "05-12-2027", "end_date": day(6)}, "start_date"},
+		{"a date that does not exist on the calendar", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "start_date": "2027-02-30", "end_date": "2027-03-02"}, "start_date"},
+		{"car_id is not an id", map[string]any{"car_id": "abc", "rental_type": "self_drive", "start_date": day(5), "end_date": day(6)}, "car_id"},
 		{"broken json", "{", "body"},
 		{"empty body", map[string]any{}, "car_id"},
 	}
@@ -173,7 +175,7 @@ func TestCreateBookingBlockingStatuses(t *testing.T) {
 				return
 			}
 			expectStatus(t, r, 201)
-			mustExec(t, "UPDATE bookings SET status = 'cancelled' WHERE id = $1", r.num("data", "id"))
+			mustExec(t, "UPDATE bookings SET status = 'cancelled' WHERE id = $1", r.dbID("bookings"))
 		})
 	}
 }
@@ -222,10 +224,10 @@ func TestCreateBookingPriceIsSnapshot(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 0)
 	r := book(t, token, carID, "self_drive", 5, 7)
 	expectStatus(t, r, 201)
-	id := r.num("data", "id")
+	id := r.dbID("bookings")
 
 	mustExec(t, "UPDATE cars SET daily_rate = 999999 WHERE id = $1", carID)
-	detail := call(t, "GET", fmt.Sprintf("/bookings/%d", id), token, nil)
+	detail := call(t, "GET", detailPath(id), token, nil)
 	eq(t, detail.num("data", "daily_rate"), 350000, "the booking rate does not change along")
 	eq(t, detail.num("data", "total_amount"), 700000, "total")
 }
@@ -253,7 +255,7 @@ func TestCreateBookingDrivers(t *testing.T) {
 	t.Run("an active driver is chosen", func(t *testing.T) {
 		r := bookConfirmed(t, token, carB, "with_driver", 10, 12)
 		expectStatus(t, r, 201)
-		eq(t, r.num("data", "driver_id"), andi, "driver_id")
+		eq(t, r.str("data", "driver_id"), publicOf("drivers", andi), "driver_id")
 	})
 	t.Run("a driver busy on another car is not used again", func(t *testing.T) {
 		expectError(t, bookConfirmed(t, token, carA, "with_driver", 11, 13), 409, "driver_unavailable")
@@ -262,12 +264,12 @@ func TestCreateBookingDrivers(t *testing.T) {
 		budi := newDriver(t, "Budi")
 		r := bookConfirmed(t, token, carA, "with_driver", 11, 13)
 		expectStatus(t, r, 201)
-		eq(t, r.num("data", "driver_id"), budi, "driver_id")
+		eq(t, r.str("data", "driver_id"), publicOf("drivers", budi), "driver_id")
 	})
 	t.Run("adjacent periods use the same driver", func(t *testing.T) {
 		r := bookConfirmed(t, token, carB, "with_driver", 12, 14)
 		expectStatus(t, r, 201)
-		eq(t, r.num("data", "driver_id"), andi, "driver_id")
+		eq(t, r.str("data", "driver_id"), publicOf("drivers", andi), "driver_id")
 	})
 	t.Run("driver leave blocks the selection", func(t *testing.T) {
 		solo := newDriver(t, "Solo")
@@ -288,11 +290,11 @@ func TestCreateBookingDrivers(t *testing.T) {
 		expectStatus(t, first, 201)
 		expectError(t, bookConfirmed(t, tok, c2, "with_driver", 5, 7), 409, "driver_unavailable")
 
-		expireHold(t, first.num("data", "id"))
+		expireHold(t, first.dbID("bookings"))
 		second := bookConfirmed(t, tok, c2, "with_driver", 5, 7)
 		expectStatus(t, second, 201)
-		eq(t, second.num("data", "driver_id"), driver, "driver_id")
-		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", first.num("data", "id")), "expired", "old hold")
+		eq(t, second.str("data", "driver_id"), publicOf("drivers", driver), "driver_id")
+		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", first.dbID("bookings")), "expired", "old hold")
 	})
 }
 
@@ -309,7 +311,7 @@ func TestCreateBookingActiveHoldLimit(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		r := book(t, token, cars[i], "self_drive", 5, 7)
 		expectStatus(t, r, 201)
-		ids[i] = r.num("data", "id")
+		ids[i] = r.dbID("bookings")
 	}
 	expectError(t, book(t, token, cars[3], "self_drive", 5, 7), 409, "hold_limit_reached")
 
@@ -322,7 +324,7 @@ func TestCreateBookingActiveHoldLimit(t *testing.T) {
 	})
 	t.Run("a cancelled booking is not counted", func(t *testing.T) {
 		expectError(t, book(t, token, cars[5], "self_drive", 5, 7), 409, "hold_limit_reached")
-		expectStatus(t, call(t, "POST", fmt.Sprintf("/bookings/%d/cancel", ids[1]), token, nil), 200)
+		expectStatus(t, call(t, "POST", cancelPath(ids[1]), token, nil), 200)
 		expectStatus(t, book(t, token, cars[5], "self_drive", 5, 7), 201)
 	})
 	t.Run("a confirmed booking is not counted", func(t *testing.T) {
@@ -332,7 +334,7 @@ func TestCreateBookingActiveHoldLimit(t *testing.T) {
 			c := newCar(t, fmt.Sprintf("k-%d", i), 100000, 0)
 			r := book(t, tok, c, "self_drive", 5, 7)
 			expectStatus(t, r, 201)
-			setStatus(t, r.num("data", "id"), "confirmed")
+			setStatus(t, r.dbID("bookings"), "confirmed")
 		}
 		expectStatus(t, book(t, tok, newCar(t, "k-4", 100000, 0), "self_drive", 5, 7), 201)
 	})
@@ -345,13 +347,13 @@ func TestBookingRoutesRequireCustomerPermission(t *testing.T) {
 	_, management := newUser(t, "mgmt@example.com", "management")
 	carID := newCar(t, "avanza", 350000, 0)
 	bookingID := insertBooking(t, userID, carID, 5, 7, "held")
-	detailPath := fmt.Sprintf("/bookings/%d", bookingID)
+	detailPath := "/bookings/" + publicOf("bookings", bookingID)
 
 	routes := []struct {
 		method, path string
 		body         any
 	}{
-		{"POST", "/bookings", map[string]any{"car_id": carID, "rental_type": "self_drive", "start_date": day(20), "end_date": day(21)}},
+		{"POST", "/bookings", map[string]any{"car_id": publicOf("cars", carID), "rental_type": "self_drive", "start_date": day(20), "end_date": day(21)}},
 		{"GET", "/bookings", nil},
 		{"GET", detailPath, nil},
 		{"POST", detailPath + "/cancel", nil},

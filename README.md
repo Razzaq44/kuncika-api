@@ -58,6 +58,8 @@ strings or bodies, so search terms and emails do not end up in logs.
 
 **Brute-force protection.** Besides the per-IP limit, a login that fails `LOGIN_FAILURES_ALLOWED` times (default 5) for the same email is locked for 15 minutes (`429` with `Retry-After`); a successful login resets the count.
 
+**Public ids.** The API never shows the sequential database ids. Every resource (user, car, driver, booking, payment, photo, block) has a random UUID `public_id`, used in every path, body, query and response, so ids cannot be guessed or counted and the number of users or bookings does not leak. Inside the database the integer keys still do the joins and the exclusion constraints. The access token carries the user's public id, and every request looks the user up by it, so a role change or a deleted account takes effect immediately instead of after the token expires. Photo object paths use the public id too.
+
 **Money** is an integer number of rupiah. **Dates** are half-open and rentals are counted in WIB.
 
 ## Layout

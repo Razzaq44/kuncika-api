@@ -6,7 +6,7 @@ import (
 )
 
 func detailPath(id int64) string {
-	return fmt.Sprintf("/bookings/%d", id)
+	return "/bookings/" + publicOf("bookings", id)
 }
 
 func TestListBookings(t *testing.T) {
@@ -28,7 +28,7 @@ func TestListBookings(t *testing.T) {
 	for i := range codes {
 		r := book(t, token, newCar(t, fmt.Sprintf("car-%d", i), 100000, 0), "self_drive", 5, 7)
 		expectStatus(t, r, 201)
-		codes[i], ids[i] = r.str("data", "code"), r.num("data", "id")
+		codes[i], ids[i] = r.str("data", "code"), r.dbID("bookings")
 	}
 
 	t.Run("newest first and including the car summary", func(t *testing.T) {
@@ -82,7 +82,7 @@ func TestBookingDetailVisibility(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 150000)
 	created := book(t, token, carID, "with_driver", 5, 7)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 
 	visible := map[string]bool{
 		"held": false, "expired": false, "cancelled": false,
@@ -106,8 +106,8 @@ func TestBookingDetailVisibility(t *testing.T) {
 	t.Run("a self-drive booking has no driver", func(t *testing.T) {
 		other := newCar(t, "brio", 100000, 0)
 		self := book(t, token, other, "self_drive", 5, 7)
-		setStatus(t, self.num("data", "id"), "confirmed")
-		r := call(t, "GET", detailPath(self.num("data", "id")), token, nil)
+		setStatus(t, self.dbID("bookings"), "confirmed")
+		r := call(t, "GET", detailPath(self.dbID("bookings")), token, nil)
 		if r.get("data", "driver") != nil {
 			t.Fatal("driver must be null")
 		}
@@ -125,7 +125,7 @@ func TestBookingDetailVisibility(t *testing.T) {
 	})
 	t.Run("events history in order", func(t *testing.T) {
 		fresh := book(t, token, newCar(t, "history", 100000, 0), "self_drive", 30, 32)
-		freshID := fresh.num("data", "id")
+		freshID := fresh.dbID("bookings")
 		expectStatus(t, call(t, "POST", cancelPath(freshID), token, nil), 200)
 		r := call(t, "GET", detailPath(freshID), token, nil)
 		eq(t, r.length("data", "events"), 2, "number of events")

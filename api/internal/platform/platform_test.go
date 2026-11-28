@@ -10,6 +10,7 @@ import (
 )
 
 const unitSecret = "unit-secret"
+const subjectID = "0b9c3b0e-6f0b-4c6f-8a52-3d2f9a1e7c11"
 
 func TestPermissionsFor(t *testing.T) {
 	cases := []struct {
@@ -72,7 +73,7 @@ func TestRolePermissionsHaveNoDuplicatesAndFollowNaming(t *testing.T) {
 }
 
 func TestAccessTokenRoundTrip(t *testing.T) {
-	token, err := NewAccessToken(unitSecret, 42, "admin", time.Minute)
+	token, err := NewAccessToken(unitSecret, subjectID, "admin", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,15 +81,15 @@ func TestAccessTokenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claims.Subject != "42" || claims.Role != "admin" {
+	if claims.Subject != subjectID || claims.Role != "admin" {
 		t.Fatalf("wrong claims: %+v", claims)
 	}
 }
 
 func TestAccessTokenRejected(t *testing.T) {
-	expired, _ := NewAccessToken(unitSecret, 1, "admin", -time.Minute)
-	otherSecret, _ := NewAccessToken("other-secret", 1, "admin", time.Minute)
-	valid, _ := NewAccessToken(unitSecret, 1, "admin", time.Minute)
+	expired, _ := NewAccessToken(unitSecret, subjectID, "admin", -time.Minute)
+	otherSecret, _ := NewAccessToken("other-secret", subjectID, "admin", time.Minute)
+	valid, _ := NewAccessToken(unitSecret, subjectID, "admin", time.Minute)
 	noneAlg, _ := jwt.NewWithClaims(jwt.SigningMethodNone, Claims{Role: "admin"}).SignedString(jwt.UnsafeAllowNoneSignatureType)
 	hs512, _ := jwt.NewWithClaims(jwt.SigningMethodHS512, Claims{Role: "admin"}).SignedString([]byte(unitSecret))
 

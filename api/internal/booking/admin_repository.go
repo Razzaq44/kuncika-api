@@ -15,14 +15,14 @@ var (
 )
 
 type CustomerBrief struct {
-	ID       int64   `json:"id"`
+	ID       string  `json:"id"`
 	FullName string  `json:"full_name"`
 	Email    string  `json:"email"`
 	Phone    *string `json:"phone"`
 }
 
 type DriverFull struct {
-	ID       int64  `json:"id"`
+	ID       string `json:"id"`
 	FullName string `json:"full_name"`
 	Phone    string `json:"phone"`
 }
@@ -36,7 +36,7 @@ type AdminListItem struct {
 }
 
 type AdminPayment struct {
-	ID           int64      `json:"id"`
+	ID           string     `json:"id"`
 	OrderID      string     `json:"order_id"`
 	Status       string     `json:"status"`
 	GrossAmount  int64      `json:"gross_amount"`
@@ -51,14 +51,14 @@ type Handover struct {
 	OdometerKM int       `json:"odometer_km"`
 	FuelLevel  int       `json:"fuel_level"`
 	Notes      *string   `json:"notes"`
-	HandledBy  *int64    `json:"handled_by"`
+	HandledBy  *string   `json:"handled_by"`
 	HandledAt  time.Time `json:"handled_at"`
 }
 
 type AdminEvent struct {
 	FromStatus *string   `json:"from_status"`
 	ToStatus   string    `json:"to_status"`
-	ActorID    *int64    `json:"actor_id"`
+	ActorID    *string   `json:"actor_id"`
 	Note       *string   `json:"note"`
 	CreatedAt  time.Time `json:"created_at"`
 }
@@ -67,7 +67,7 @@ type AdminDetail struct {
 	Booking
 	LateFee      int64          `json:"late_fee"`
 	CancelReason *string        `json:"cancel_reason"`
-	CancelledBy  *int64         `json:"cancelled_by"`
+	CancelledBy  *string        `json:"cancelled_by"`
 	CancelledAt  *time.Time     `json:"cancelled_at"`
 	NeedsReview  bool           `json:"needs_review"`
 	Car          CarBrief       `json:"car"`
@@ -80,7 +80,7 @@ type AdminDetail struct {
 
 type AdminListFilter struct {
 	Status *string
-	CarID  *int64
+	CarID  *string
 	From   *time.Time
 	To     *time.Time
 	Query  *string
@@ -107,13 +107,14 @@ type AdminCancelParams struct {
 }
 
 type RefundResult struct {
-	PaymentID    int64  `json:"payment_id"`
+	PaymentID    string `json:"payment_id"`
 	Status       string `json:"status"`
 	GrossAmount  int64  `json:"gross_amount"`
 	RefundAmount int64  `json:"refund_amount"`
 }
 
 type lockedBooking struct {
+	id         int64
 	status     string
 	rentalType string
 	start      time.Time
@@ -128,14 +129,14 @@ const needsReviewCondition = `(b.status IN ('expired', 'cancelled')
 
 func (r *Repository) AdminList(ctx context.Context, filter AdminListFilter) ([]AdminListItem, int, error) {
 	const where = `($1::text IS NULL OR b.status = $1)
-		AND ($2::bigint IS NULL OR b.car_id = $2)
+		AND ($2::uuid IS NULL OR b.car_id = (SELECT id FROM cars WHERE public_id = $2))
 		AND ($3::date IS NULL OR b.period && daterange($3::date, $4::date, '[)'))
 		AND ($5::text IS NULL OR strpos(lower(b.code || ' ' || u.full_name || ' ' || u.email), lower($5)) > 0)
 		AND (NOT $6::boolean OR ` + needsReviewCondition + `)`
 	args := []any{filter.Status, filter.CarID, filter.From, filter.To, filter.Query, filter.Review}
 
 	rows, err := r.db.Query(ctx,
-		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, u.id, u.full_name, u.email, u.phone,
+		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, u.public_id::text, u.full_name, u.email, u.phone,
 		        (SELECT p.status FROM payments p WHERE p.booking_id = b.id ORDER BY p.id DESC LIMIT 1),
 		        `+needsReviewCondition+`, count(*) OVER()
 		 FROM bookings b
@@ -174,24 +175,23 @@ func (r *Repository) AdminList(ctx context.Context, filter AdminListFilter) ([]A
 	return items, total, err
 }
 
-func (r *Repository) AdminFind(ctx context.Context, id int64) (AdminDetail, error) {
+func (r *Repository) AdminFind(ctx context.Context, publicID string) (AdminDetail, error) {
 	var row bookingRow
 	var detail AdminDetail
 	var driver DriverFull
-	var driverID *int64
-	var driverName, driverPhone *string
+	var driverID, driverName, driverPhone *string
 	dests := append(row.dests(), &detail.LateFee, &detail.CancelReason, &detail.CancelledBy, &detail.CancelledAt,
 		&detail.NeedsReview, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model,
 		&detail.Customer.ID, &detail.Customer.FullName, &detail.Customer.Email, &detail.Customer.Phone,
 		&driverID, &driverName, &driverPhone)
 	err := r.db.QueryRow(ctx,
-		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, b.cancelled_by, b.cancelled_at, `+needsReviewCondition+`,
-		        c.slug, c.brand, c.model, u.id, u.full_name, u.email, u.phone, d.id, d.full_name, d.phone
+		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`,
+		        c.slug, c.brand, c.model, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
 		 JOIN users u ON u.id = b.user_id
 		 LEFT JOIN drivers d ON d.id = b.driver_id
-		 WHERE b.id = $1`, id).Scan(dests...)
+		 WHERE b.public_id = $1`, publicID).Scan(dests...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AdminDetail{}, ErrNotFound
 	}
@@ -204,29 +204,30 @@ func (r *Repository) AdminFind(ctx context.Context, id int64) (AdminDetail, erro
 		detail.Driver = &driver
 	}
 
-	if detail.Payments, err = r.adminPayments(ctx, id); err != nil {
+	if detail.Payments, err = r.adminPayments(ctx, row.ID); err != nil {
 		return AdminDetail{}, err
 	}
-	if detail.Handovers, err = r.adminHandovers(ctx, id); err != nil {
+	if detail.Handovers, err = r.adminHandovers(ctx, row.ID); err != nil {
 		return AdminDetail{}, err
 	}
-	if detail.Events, err = r.adminEvents(ctx, id); err != nil {
+	if detail.Events, err = r.adminEvents(ctx, row.ID); err != nil {
 		return AdminDetail{}, err
 	}
 	return detail, nil
 }
 
-func (r *Repository) Pickup(ctx context.Context, id, adminID int64, params HandoverParams) (Booking, error) {
+func (r *Repository) Pickup(ctx context.Context, publicID string, adminID int64, params HandoverParams) (Booking, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return Booking{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	locked, err := lockBooking(ctx, tx, id)
+	locked, err := lockBooking(ctx, tx, publicID)
 	if err != nil {
 		return Booking{}, err
 	}
+	id := locked.id
 	if locked.status != "confirmed" {
 		return Booking{}, ErrInvalidState
 	}
@@ -243,17 +244,18 @@ func (r *Repository) Pickup(ctx context.Context, id, adminID int64, params Hando
 	return updated, tx.Commit(ctx)
 }
 
-func (r *Repository) Return(ctx context.Context, id, adminID int64, params HandoverParams) (ReturnResult, error) {
+func (r *Repository) Return(ctx context.Context, publicID string, adminID int64, params HandoverParams) (ReturnResult, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return ReturnResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	locked, err := lockBooking(ctx, tx, id)
+	locked, err := lockBooking(ctx, tx, publicID)
 	if err != nil {
 		return ReturnResult{}, err
 	}
+	id := locked.id
 	if locked.status != "picked_up" {
 		return ReturnResult{}, ErrInvalidState
 	}
@@ -284,17 +286,18 @@ func (r *Repository) Return(ctx context.Context, id, adminID int64, params Hando
 	return ReturnResult{Booking: updated, LateFee: lateFee}, tx.Commit(ctx)
 }
 
-func (r *Repository) Complete(ctx context.Context, id, adminID int64) (Booking, error) {
+func (r *Repository) Complete(ctx context.Context, publicID string, adminID int64) (Booking, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return Booking{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	locked, err := lockBooking(ctx, tx, id)
+	locked, err := lockBooking(ctx, tx, publicID)
 	if err != nil {
 		return Booking{}, err
 	}
+	id := locked.id
 	if locked.status != "returned" {
 		return Booking{}, ErrInvalidState
 	}
@@ -308,17 +311,18 @@ func (r *Repository) Complete(ctx context.Context, id, adminID int64) (Booking, 
 	return updated, tx.Commit(ctx)
 }
 
-func (r *Repository) AdminCancel(ctx context.Context, id, adminID int64, params AdminCancelParams, today time.Time) (CancelResult, error) {
+func (r *Repository) AdminCancel(ctx context.Context, publicID string, adminID int64, params AdminCancelParams, today time.Time) (CancelResult, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return CancelResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	locked, err := lockBooking(ctx, tx, id)
+	locked, err := lockBooking(ctx, tx, publicID)
 	if err != nil {
 		return CancelResult{}, err
 	}
+	id := locked.id
 	if locked.status != "held" && locked.status != "confirmed" {
 		return CancelResult{}, ErrInvalidState
 	}
@@ -363,23 +367,25 @@ func (r *Repository) AdminCancel(ctx context.Context, id, adminID int64, params 
 	return CancelResult{Booking: cancelled, RefundAmount: refund}, tx.Commit(ctx)
 }
 
-func (r *Repository) ReassignDriver(ctx context.Context, id, adminID, newDriverID int64) (Booking, error) {
+func (r *Repository) ReassignDriver(ctx context.Context, publicID string, adminID int64, newDriverPublicID string) (Booking, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return Booking{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	locked, err := lockBooking(ctx, tx, id)
+	locked, err := lockBooking(ctx, tx, publicID)
 	if err != nil {
 		return Booking{}, err
 	}
+	id := locked.id
 	if locked.rentalType != "with_driver" || (locked.status != "held" && locked.status != "confirmed" && locked.status != "picked_up") {
 		return Booking{}, ErrInvalidState
 	}
 
+	var newDriverID int64
 	var driverStatus string
-	err = tx.QueryRow(ctx, `SELECT status FROM drivers WHERE id = $1 FOR UPDATE`, newDriverID).Scan(&driverStatus)
+	err = tx.QueryRow(ctx, `SELECT id, status FROM drivers WHERE public_id = $1 FOR UPDATE`, newDriverPublicID).Scan(&newDriverID, &driverStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, ErrNotFound
 	}
@@ -415,7 +421,7 @@ func (r *Repository) ReassignDriver(ctx context.Context, id, adminID, newDriverI
 		return Booking{}, mapExclusionError(err)
 	}
 
-	note := fmt.Sprintf("driver changed from %s to %d", driverLabel(locked.driverID), newDriverID)
+	note := fmt.Sprintf("driver changed from %s to %s", driverLabel(ctx, tx, locked.driverID), newDriverPublicID)
 	if err := insertEvent(ctx, tx, id, locked.status, locked.status, adminID, &note); err != nil {
 		return Booking{}, err
 	}
@@ -426,17 +432,18 @@ func (r *Repository) ReassignDriver(ctx context.Context, id, adminID, newDriverI
 	return updated, tx.Commit(ctx)
 }
 
-func (r *Repository) RecordRefund(ctx context.Context, id, adminID, amount int64, note *string) (RefundResult, error) {
+func (r *Repository) RecordRefund(ctx context.Context, publicID string, adminID, amount int64, note *string) (RefundResult, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return RefundResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	locked, err := lockBooking(ctx, tx, id)
+	locked, err := lockBooking(ctx, tx, publicID)
 	if err != nil {
 		return RefundResult{}, err
 	}
+	id := locked.id
 	if locked.status != "cancelled" && locked.status != "expired" {
 		return RefundResult{}, ErrInvalidState
 	}
@@ -461,12 +468,16 @@ func (r *Repository) RecordRefund(ctx context.Context, id, adminID, amount int64
 	if err := insertEvent(ctx, tx, id, locked.status, locked.status, adminID, &eventNote); err != nil {
 		return RefundResult{}, err
 	}
-	return RefundResult{PaymentID: paymentID, Status: "refunded", GrossAmount: gross, RefundAmount: amount}, tx.Commit(ctx)
+	var paymentPublicID string
+	if err := tx.QueryRow(ctx, `SELECT public_id::text FROM payments WHERE id = $1`, paymentID).Scan(&paymentPublicID); err != nil {
+		return RefundResult{}, err
+	}
+	return RefundResult{PaymentID: paymentPublicID, Status: "refunded", GrossAmount: gross, RefundAmount: amount}, tx.Commit(ctx)
 }
 
 func (r *Repository) adminPayments(ctx context.Context, bookingID int64) ([]AdminPayment, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT id, order_id, status, gross_amount, refund_amount, payment_type, paid_at, created_at
+		`SELECT public_id::text, order_id, status, gross_amount, refund_amount, payment_type, paid_at, created_at
 		 FROM payments WHERE booking_id = $1 ORDER BY id`, bookingID)
 	if err != nil {
 		return nil, err
@@ -487,7 +498,7 @@ func (r *Repository) adminPayments(ctx context.Context, bookingID int64) ([]Admi
 
 func (r *Repository) adminHandovers(ctx context.Context, bookingID int64) ([]Handover, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT kind, odometer_km, fuel_level, notes, handled_by, handled_at
+		`SELECT kind, odometer_km, fuel_level, notes, (SELECT public_id::text FROM users WHERE id = handled_by), handled_at
 		 FROM handovers WHERE booking_id = $1 ORDER BY id`, bookingID)
 	if err != nil {
 		return nil, err
@@ -508,7 +519,7 @@ func (r *Repository) adminHandovers(ctx context.Context, bookingID int64) ([]Han
 
 func (r *Repository) adminEvents(ctx context.Context, bookingID int64) ([]AdminEvent, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT from_status, to_status, actor_id, note, created_at FROM booking_events
+		`SELECT from_status, to_status, (SELECT public_id::text FROM users WHERE id = actor_id), note, created_at FROM booking_events
 		 WHERE booking_id = $1 ORDER BY id`, bookingID)
 	if err != nil {
 		return nil, err
@@ -526,12 +537,12 @@ func (r *Repository) adminEvents(ctx context.Context, bookingID int64) ([]AdminE
 	return events, rows.Err()
 }
 
-func lockBooking(ctx context.Context, tx pgx.Tx, id int64) (lockedBooking, error) {
+func lockBooking(ctx context.Context, tx pgx.Tx, publicID string) (lockedBooking, error) {
 	var locked lockedBooking
 	err := tx.QueryRow(ctx,
-		`SELECT status, rental_type, lower(period), daily_rate, driver_daily_fee, car_id, driver_id
-		 FROM bookings WHERE id = $1 FOR UPDATE`, id).
-		Scan(&locked.status, &locked.rentalType, &locked.start, &locked.dailyRate, &locked.driverFee, &locked.carID, &locked.driverID)
+		`SELECT id, status, rental_type, lower(period), daily_rate, driver_daily_fee, car_id, driver_id
+		 FROM bookings WHERE public_id = $1 FOR UPDATE`, publicID).
+		Scan(&locked.id, &locked.status, &locked.rentalType, &locked.start, &locked.dailyRate, &locked.driverFee, &locked.carID, &locked.driverID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedBooking{}, ErrNotFound
 	}
@@ -576,9 +587,13 @@ func insertEvent(ctx context.Context, tx pgx.Tx, bookingID int64, from, to strin
 	return err
 }
 
-func driverLabel(driverID *int64) string {
+func driverLabel(ctx context.Context, tx pgx.Tx, driverID *int64) string {
 	if driverID == nil {
 		return "-"
 	}
-	return fmt.Sprint(*driverID)
+	var publicID string
+	if err := tx.QueryRow(ctx, `SELECT public_id::text FROM drivers WHERE id = $1`, *driverID).Scan(&publicID); err != nil {
+		return "-"
+	}
+	return publicID
 }

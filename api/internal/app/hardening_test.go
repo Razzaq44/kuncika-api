@@ -127,12 +127,12 @@ func TestRateLimitingThroughTheRouter(t *testing.T) {
 		router := limited()
 		for index := 0; index < 2; index++ {
 			recorder, _ := send(router, "POST", "/bookings", token, "", nil, map[string]any{
-				"car_id": cars[index], "rental_type": "self_drive", "start_date": day(5), "end_date": day(7),
+				"car_id": publicOf("cars", cars[index]), "rental_type": "self_drive", "start_date": day(5), "end_date": day(7),
 			})
 			eq(t, recorder.Code, 201, fmt.Sprintf("booking %d", index+1))
 		}
 		recorder, body := send(router, "POST", "/bookings", token, "", nil, map[string]any{
-			"car_id": cars[2], "rental_type": "self_drive", "start_date": day(5), "end_date": day(7),
+			"car_id": publicOf("cars", cars[2]), "rental_type": "self_drive", "start_date": day(5), "end_date": day(7),
 		})
 		eq(t, recorder.Code, http.StatusTooManyRequests, "third write")
 		eq(t, nested(body, "error", "code").(string), "rate_limited", "error code")
@@ -142,7 +142,7 @@ func TestRateLimitingThroughTheRouter(t *testing.T) {
 		eq(t, pay.Code, http.StatusTooManyRequests, "payment shares the same allowance")
 
 		fresh, _ := send(router, "POST", "/bookings", other, "", nil, map[string]any{
-			"car_id": cars[3], "rental_type": "self_drive", "start_date": day(5), "end_date": day(7),
+			"car_id": publicOf("cars", cars[3]), "rental_type": "self_drive", "start_date": day(5), "end_date": day(7),
 		})
 		eq(t, fresh.Code, 201, "another user has their own allowance")
 		reads, _ := send(router, "GET", "/bookings", token, "", nil, nil)

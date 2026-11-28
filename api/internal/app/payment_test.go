@@ -23,7 +23,7 @@ type payable struct {
 var payableSequence atomic.Int64
 
 func payPath(bookingID int64) string {
-	return fmt.Sprintf("/bookings/%d/pay", bookingID)
+	return "/bookings/" + publicOf("bookings", bookingID) + "/pay"
 }
 
 func newPayable(t *testing.T, startOffset int) payable {
@@ -33,7 +33,7 @@ func newPayable(t *testing.T, startOffset int) payable {
 	carID := newCar(t, fmt.Sprintf("payable-car-%d", n), 350000, 0)
 	created := book(t, token, carID, "self_drive", startOffset, startOffset+3)
 	expectStatus(t, created, 201)
-	bookingID := created.num("data", "id")
+	bookingID := created.dbID("bookings")
 	paid := call(t, "POST", payPath(bookingID), token, nil)
 	expectStatus(t, paid, 200)
 	return payable{
@@ -68,7 +68,7 @@ func TestPaySuccess(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 0)
 	created := book(t, token, carID, "self_drive", 5, 8)
 	expectStatus(t, created, 201)
-	id, code := created.num("data", "id"), created.str("data", "code")
+	id, code := created.dbID("bookings"), created.str("data", "code")
 
 	r := call(t, "POST", payPath(id), token, map[string]any{"gross_amount": 1, "order_id": "EVIL"})
 	expectStatus(t, r, 200)
@@ -119,7 +119,7 @@ func TestPayRetryCreatesNewOrder(t *testing.T) {
 	reset(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	created := book(t, token, newCar(t, "avanza", 350000, 0), "self_drive", 5, 8)
-	id, code := created.num("data", "id"), created.str("data", "code")
+	id, code := created.dbID("bookings"), created.str("data", "code")
 	expectStatus(t, call(t, "POST", payPath(id), token, nil), 200)
 
 	for attempt, status := range []string{"failed", "expired"} {
@@ -172,7 +172,7 @@ func TestPayRejections(t *testing.T) {
 		free := newCar(t, "gratis", 0, 0)
 		created := book(t, owner, free, "self_drive", 20, 22)
 		expectStatus(t, created, 201)
-		expectError(t, call(t, "POST", payPath(created.num("data", "id")), owner, nil), 409, "invalid_state")
+		expectError(t, call(t, "POST", payPath(created.dbID("bookings")), owner, nil), 409, "invalid_state")
 	})
 	t.Run("rejections neither call Midtrans nor create a payment", func(t *testing.T) {
 		eq(t, fakeSnap.callCount(), 1, "only the 90-second scenario calls Snap")
@@ -194,7 +194,7 @@ func TestPayProviderFailures(t *testing.T) {
 	reset(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	created := book(t, token, newCar(t, "avanza", 350000, 0), "self_drive", 5, 8)
-	id, code := created.num("data", "id"), created.str("data", "code")
+	id, code := created.dbID("bookings"), created.str("data", "code")
 
 	failures := map[string]func(){
 		"HTTP 500":             func() { fakeSnap.failNext(500) },
@@ -225,7 +225,7 @@ func TestPayAfterCancelOrConfirm(t *testing.T) {
 	reset(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	created := book(t, token, newCar(t, "avanza", 350000, 0), "self_drive", 5, 8)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 	expectStatus(t, call(t, "POST", cancelPath(id), token, nil), 200)
 	expectError(t, call(t, "POST", payPath(id), token, nil), 409, "invalid_state")
 }
@@ -234,7 +234,7 @@ func TestConcurrentPayCreatesOneTransaction(t *testing.T) {
 	reset(t)
 	_, token := newUser(t, "budi@example.com", "customer")
 	created := book(t, token, newCar(t, "avanza", 350000, 0), "self_drive", 5, 8)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 
 	results := parallel(6, func(int) response {
 		return call(t, "POST", payPath(id), token, nil)

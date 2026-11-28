@@ -15,7 +15,7 @@ func bookWithKey(t *testing.T, token, key string, carID int64, rentalType string
 		headers["Idempotency-Key"] = key
 	}
 	return callWith(t, "POST", "/bookings", token, headers, map[string]any{
-		"car_id": carID, "rental_type": rentalType,
+		"car_id": publicOf("cars", carID), "rental_type": rentalType,
 		"start_date": day(startOffset), "end_date": day(endOffset),
 	})
 }
@@ -38,7 +38,7 @@ func TestIdempotentBookingReplay(t *testing.T) {
 	expectStatus(t, replay, 201)
 	eq(t, replay.header.Get("Idempotent-Replayed"), "true", "replay header")
 	eq(t, replay.str("data", "code"), first.str("data", "code"), "same booking code")
-	eq(t, replay.num("data", "id"), first.num("data", "id"), "same booking id")
+	eq(t, replay.dbID("bookings"), first.dbID("bookings"), "same booking id")
 	eq(t, bookingRows(t), 1, "only one booking exists")
 
 	again := bookWithKey(t, token, "key-00000001", carID, "self_drive", 5, 7)
@@ -58,7 +58,7 @@ func TestIdempotentBookingReplay(t *testing.T) {
 		eq(t, bookingRows(t), 1, "nothing was created")
 	})
 	t.Run("the replay reflects the current state of the booking", func(t *testing.T) {
-		expectStatus(t, call(t, "POST", detailPath(first.num("data", "id"))+"/cancel", token, nil), 200)
+		expectStatus(t, call(t, "POST", detailPath(first.dbID("bookings"))+"/cancel", token, nil), 200)
 		after := bookWithKey(t, token, "key-00000001", carID, "self_drive", 5, 7)
 		expectStatus(t, after, 201)
 		eq(t, after.str("data", "status"), "cancelled", "status after cancelling")
@@ -138,7 +138,7 @@ func TestIdempotencyKeysAreScopedPerUser(t *testing.T) {
 	expectStatus(t, first, 201)
 	expectStatus(t, second, 201)
 	eq(t, second.header.Get("Idempotent-Replayed"), "", "another user's key is independent")
-	eq(t, first.num("data", "id") == second.num("data", "id"), false, "different bookings")
+	eq(t, first.dbID("bookings") == second.dbID("bookings"), false, "different bookings")
 }
 
 func TestIdempotencyParallelRequestsCreateOneBooking(t *testing.T) {
@@ -175,6 +175,6 @@ func TestPurgeIdempotencyKeys(t *testing.T) {
 	eq(t, purged, 1, "only the old key is purged")
 	eq(t, scalar[int](t, "SELECT count(*) FROM idempotency_keys"), 1, "recent key stays")
 	eq(t, bookingRows(t), 2, "purging keys never deletes bookings")
-	eq(t, oldBooking.num("data", "id") > 0, true, "booking existed")
+	eq(t, oldBooking.dbID("bookings") > 0, true, "booking existed")
 
 }

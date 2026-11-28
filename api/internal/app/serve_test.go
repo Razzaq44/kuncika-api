@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +88,7 @@ func TestServeFinishesInFlightRequestsBeforeStopping(t *testing.T) {
 	}
 	finished := make(chan result, 1)
 	go func() {
-		request, _ := http.NewRequest("POST", server.url+apiPrefix+"/bookings/"+strconv.FormatInt(created.num("data", "id"), 10)+"/pay", nil)
+		request, _ := http.NewRequest("POST", server.url+apiPrefix+"/bookings/"+created.str("data", "id")+"/pay", nil)
 		request.Header.Set("Authorization", "Bearer "+token)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {

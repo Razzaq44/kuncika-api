@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"strconv"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -16,12 +15,12 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-func NewAccessToken(secret string, userID int64, role string, ttl time.Duration) (string, error) {
+func NewAccessToken(secret, subject, role string, ttl time.Duration) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		Role: role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   strconv.FormatInt(userID, 10),
+			Subject:   subject,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 		},

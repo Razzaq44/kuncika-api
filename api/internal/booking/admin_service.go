@@ -13,7 +13,7 @@ import (
 
 type AdminListQuery struct {
 	Status  *string `form:"status" binding:"omitempty,oneof=held confirmed picked_up returned completed cancelled expired"`
-	CarID   *int64  `form:"car_id" binding:"omitempty,gt=0"`
+	CarID   *string `form:"car_id"`
 	From    string  `form:"from" binding:"omitempty,datetime=2006-01-02"`
 	To      string  `form:"to" binding:"omitempty,datetime=2006-01-02"`
 	Query   *string `form:"q" binding:"omitempty,max=100"`
@@ -41,7 +41,7 @@ type AdminCancelInput struct {
 }
 
 type ReassignInput struct {
-	DriverID *int64 `json:"driver_id" binding:"required,gt=0"`
+	DriverID *string `json:"driver_id" binding:"required"`
 }
 
 type RefundInput struct {
@@ -50,8 +50,16 @@ type RefundInput struct {
 }
 
 func (s *Service) AdminList(ctx context.Context, query AdminListQuery) ([]AdminListItem, int, error) {
+	var carPublicID *string
+	if query.CarID != nil {
+		parsed, ok := platform.ParsePublicID(*query.CarID)
+		if !ok {
+			return nil, 0, platform.InvalidRequest(gin.H{"car_id": "must be a valid car id"})
+		}
+		carPublicID = &parsed
+	}
 	filter := AdminListFilter{
-		Status: query.Status, CarID: query.CarID, Query: blankToNil(query.Query), Review: query.Review,
+		Status: query.Status, CarID: carPublicID, Query: blankToNil(query.Query), Review: query.Review,
 		Limit: query.PerPage, Offset: (query.Page - 1) * query.PerPage,
 	}
 	if (query.From == "") != (query.To == "") {
@@ -75,48 +83,52 @@ func (s *Service) AdminList(ctx context.Context, query AdminListQuery) ([]AdminL
 	return items, total, mapAdminError(err)
 }
 
-func (s *Service) AdminDetail(ctx context.Context, id int64) (AdminDetail, error) {
-	detail, err := s.repo.AdminFind(ctx, id)
+func (s *Service) AdminDetail(ctx context.Context, publicID string) (AdminDetail, error) {
+	detail, err := s.repo.AdminFind(ctx, publicID)
 	return detail, mapAdminError(err)
 }
 
-func (s *Service) Pickup(ctx context.Context, id, adminID int64, input PickupInput) (Booking, error) {
-	updated, err := s.repo.Pickup(ctx, id, adminID, HandoverParams{
+func (s *Service) Pickup(ctx context.Context, publicID string, adminID int64, input PickupInput) (Booking, error) {
+	updated, err := s.repo.Pickup(ctx, publicID, adminID, HandoverParams{
 		OdometerKM: *input.OdometerKM, FuelLevel: *input.FuelLevel, Notes: blankToNil(input.Notes),
 	})
 	return updated, mapAdminError(err)
 }
 
-func (s *Service) Return(ctx context.Context, id, adminID int64, input ReturnInput) (ReturnResult, error) {
+func (s *Service) Return(ctx context.Context, publicID string, adminID int64, input ReturnInput) (ReturnResult, error) {
 	params := HandoverParams{OdometerKM: *input.OdometerKM, FuelLevel: *input.FuelLevel, Notes: blankToNil(input.Notes)}
 	if input.LateDays != nil {
 		params.LateDays = *input.LateDays
 	}
-	result, err := s.repo.Return(ctx, id, adminID, params)
+	result, err := s.repo.Return(ctx, publicID, adminID, params)
 	return result, mapAdminError(err)
 }
 
-func (s *Service) Complete(ctx context.Context, id, adminID int64) (Booking, error) {
-	updated, err := s.repo.Complete(ctx, id, adminID)
+func (s *Service) Complete(ctx context.Context, publicID string, adminID int64) (Booking, error) {
+	updated, err := s.repo.Complete(ctx, publicID, adminID)
 	return updated, mapAdminError(err)
 }
 
-func (s *Service) AdminCancel(ctx context.Context, id, adminID int64, input AdminCancelInput) (CancelResult, error) {
-	result, err := s.repo.AdminCancel(ctx, id, adminID,
+func (s *Service) AdminCancel(ctx context.Context, publicID string, adminID int64, input AdminCancelInput) (CancelResult, error) {
+	result, err := s.repo.AdminCancel(ctx, publicID, adminID,
 		AdminCancelParams{Reason: blankToNil(input.Reason), RefundAmount: input.RefundAmount}, todayWIB())
 	if err == nil {
-		s.releasePayments(ctx, id)
+		s.releasePayments(ctx, result.ID)
 	}
 	return result, mapAdminError(err)
 }
 
-func (s *Service) ReassignDriver(ctx context.Context, id, adminID int64, input ReassignInput) (Booking, error) {
-	updated, err := s.repo.ReassignDriver(ctx, id, adminID, *input.DriverID)
+func (s *Service) ReassignDriver(ctx context.Context, publicID string, adminID int64, input ReassignInput) (Booking, error) {
+	driverPublicID, ok := platform.ParsePublicID(*input.DriverID)
+	if !ok {
+		return Booking{}, platform.InvalidRequest(gin.H{"driver_id": "must be a valid driver id"})
+	}
+	updated, err := s.repo.ReassignDriver(ctx, publicID, adminID, driverPublicID)
 	return updated, mapAdminError(err)
 }
 
-func (s *Service) RecordRefund(ctx context.Context, id, adminID int64, input RefundInput) (RefundResult, error) {
-	result, err := s.repo.RecordRefund(ctx, id, adminID, *input.RefundAmount, blankToNil(input.Note))
+func (s *Service) RecordRefund(ctx context.Context, publicID string, adminID int64, input RefundInput) (RefundResult, error) {
+	result, err := s.repo.RecordRefund(ctx, publicID, adminID, *input.RefundAmount, blankToNil(input.Note))
 	return result, mapAdminError(err)
 }
 

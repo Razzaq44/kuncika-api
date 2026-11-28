@@ -9,9 +9,9 @@ import (
 
 func adminBookingPath(id int64, action string) string {
 	if action == "" {
-		return fmt.Sprintf("/admin/bookings/%d", id)
+		return "/admin/bookings/" + publicOf("bookings", id)
 	}
-	return fmt.Sprintf("/admin/bookings/%d/%s", id, action)
+	return "/admin/bookings/" + publicOf("bookings", id) + "/" + action
 }
 
 func handoverBody(odometer, fuel int, extra map[string]any) map[string]any {
@@ -74,7 +74,7 @@ func TestAdminBookingList(t *testing.T) {
 	}{
 		{"status", "?status=held", 1},
 		{"status without results", "?status=expired", 0},
-		{"car", fmt.Sprintf("?car_id=%d", brio), 2},
+		{"car", "?car_id=" + publicOf("cars", brio), 2},
 		{"code", "?q=" + url.QueryEscape(strings.ToLower(code(b1))), 1},
 		{"part of the code in capital letters", "?q=T-", 4},
 		{"customer name", "?q=SARI", 2},
@@ -84,7 +84,7 @@ func TestAdminBookingList(t *testing.T) {
 		{"intersecting range", fmt.Sprintf("?from=%s&to=%s", day(6), day(7)), 2},
 		{"an adjacent range is not included", fmt.Sprintf("?from=%s&to=%s", day(8), day(10)), 0},
 		{"wide range", fmt.Sprintf("?from=%s&to=%s", day(0), day(40)), 4},
-		{"combined", fmt.Sprintf("?status=held&car_id=%d&from=%s&to=%s", brio, day(0), day(10)), 1},
+		{"combined", fmt.Sprintf("?status=held&car_id=%s&from=%s&to=%s", publicOf("cars", brio), day(0), day(10)), 1},
 	}
 	for _, tc := range filters {
 		t.Run("filter "+tc.name, func(t *testing.T) {
@@ -119,12 +119,12 @@ func TestAdminBookingDetail(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 150000)
 	created := book(t, customer, carID, "with_driver", 10, 12)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 
 	t.Run("the driver is visible to the admin even before payment", func(t *testing.T) {
 		r := call(t, "GET", adminBookingPath(id, ""), admin, nil)
 		expectStatus(t, r, 200)
-		eq(t, r.num("data", "driver", "id"), driverID, "driver.id")
+		eq(t, r.str("data", "driver", "id"), publicOf("drivers", driverID), "driver.id")
 		eq(t, r.str("data", "driver", "full_name"), "Andi", "driver.full_name")
 		eq(t, r.str("data", "customer", "email"), "budi@example.com", "customer.email")
 		eq(t, r.str("data", "car", "slug"), "avanza", "car.slug")
@@ -148,9 +148,9 @@ func TestAdminBookingDetail(t *testing.T) {
 		eq(t, r.str("data", "handovers", 0, "kind"), "pickup", "handover")
 		eq(t, r.num("data", "handovers", 0, "odometer_km"), 1000, "odometer")
 		eq(t, r.str("data", "handovers", 0, "notes"), "Small scratch", "notes")
-		eq(t, r.num("data", "handovers", 0, "handled_by"), adminID, "handled_by")
+		eq(t, r.str("data", "handovers", 0, "handled_by"), publicOf("users", adminID), "handled_by")
 		eq(t, r.length("data", "events"), 3, "held, confirmed, picked_up")
-		eq(t, r.num("data", "events", 2, "actor_id"), adminID, "actor event")
+		eq(t, r.str("data", "events", 2, "actor_id"), publicOf("users", adminID), "actor event")
 	})
 	t.Run("id does not exist or is invalid", func(t *testing.T) {
 		expectError(t, call(t, "GET", adminBookingPath(99999, ""), admin, nil), 404, "not_found")
@@ -166,7 +166,7 @@ func TestAdminPickupReturnComplete(t *testing.T) {
 	carID := newCar(t, "avanza", 350000, 150000)
 	created := book(t, customer, carID, "with_driver", 10, 12)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
+	id := created.dbID("bookings")
 
 	t.Run("pickup only from confirmed", func(t *testing.T) {
 		for _, status := range []string{"held", "picked_up", "returned", "completed", "cancelled", "expired"} {
@@ -300,7 +300,7 @@ func TestAdminCancelBooking(t *testing.T) {
 
 	t.Run("held booking without a body", func(t *testing.T) {
 		created := book(t, customer, newCar(t, "avanza", 350000, 0), "self_drive", 5, 8)
-		id := created.num("data", "id")
+		id := created.dbID("bookings")
 		r := cancelWith(id, nil)
 		expectStatus(t, r, 200)
 		eq(t, r.str("data", "status"), "cancelled", "status")
@@ -396,7 +396,7 @@ func TestAdminCancelBooking(t *testing.T) {
 		carID := newCar(t, "free", 100000, 0)
 		held := book(t, customer, carID, "self_drive", 80, 82)
 		expectStatus(t, held, 201)
-		expectStatus(t, cancelWith(held.num("data", "id"), nil), 200)
+		expectStatus(t, cancelWith(held.dbID("bookings"), nil), 200)
 		expectStatus(t, book(t, customer, carID, "self_drive", 80, 82), 201)
 	})
 }
@@ -408,21 +408,24 @@ func TestAdminReassignDriver(t *testing.T) {
 	andi := newDriver(t, "Andi")
 	carA := newCar(t, "car-a", 350000, 150000)
 	carB := newCar(t, "car-b", 350000, 150000)
-	reassign := func(id int64, driverID any) response {
-		return call(t, "PATCH", adminBookingPath(id, "driver"), admin, map[string]any{"driver_id": driverID})
+	reassign := func(id int64, driver any) response {
+		if driverID, ok := driver.(int64); ok {
+			driver = publicOf("drivers", driverID)
+		}
+		return call(t, "PATCH", adminBookingPath(id, "driver"), admin, map[string]any{"driver_id": driver})
 	}
 	created := bookConfirmed(t, customer, carA, "with_driver", 10, 13)
 	expectStatus(t, created, 201)
-	id := created.num("data", "id")
-	eq(t, created.num("data", "driver_id"), andi, "initial driver")
+	id := created.dbID("bookings")
+	eq(t, created.str("data", "driver_id"), publicOf("drivers", andi), "initial driver")
 	budi := newDriver(t, "Budi")
 
 	t.Run("reassigning the driver records an event", func(t *testing.T) {
 		r := reassign(id, budi)
 		expectStatus(t, r, 200)
-		eq(t, r.num("data", "driver_id"), budi, "driver_id")
+		eq(t, r.str("data", "driver_id"), publicOf("drivers", budi), "driver_id")
 		note := scalar[string](t, "SELECT note FROM booking_events WHERE booking_id = $1 AND note LIKE 'driver changed%'", id)
-		eq(t, note, fmt.Sprintf("driver changed from %d to %d", andi, budi), "note")
+		eq(t, note, fmt.Sprintf("driver changed from %s to %s", publicOf("drivers", andi), publicOf("drivers", budi)), "note")
 		eq(t, scalar[int64](t, "SELECT actor_id FROM booking_events WHERE booking_id = $1 AND note LIKE 'driver changed%'", id), adminID, "actor")
 		eq(t, call(t, "GET", adminBookingPath(id, ""), admin, nil).str("data", "driver", "full_name"), "Budi", "detail")
 	})
@@ -434,7 +437,7 @@ func TestAdminReassignDriver(t *testing.T) {
 	t.Run("a driver busy on another overlapping booking is rejected", func(t *testing.T) {
 		busy := bookConfirmed(t, customer, carB, "with_driver", 11, 14)
 		expectStatus(t, busy, 201)
-		eq(t, busy.num("data", "driver_id"), andi, "Andi is used by another booking")
+		eq(t, busy.str("data", "driver_id"), publicOf("drivers", andi), "Andi is used by another booking")
 		expectError(t, reassign(id, andi), 409, "driver_unavailable")
 		eq(t, scalar[int64](t, "SELECT driver_id FROM bookings WHERE id = $1", id), budi, "the driver is unchanged")
 	})
@@ -447,7 +450,7 @@ func TestAdminReassignDriver(t *testing.T) {
 		inactive := newDriver(t, "Inactive")
 		mustExec(t, "UPDATE drivers SET status = 'inactive' WHERE id = $1", inactive)
 		expectError(t, reassign(id, inactive), 409, "driver_unavailable")
-		expectError(t, reassign(id, 99999), 404, "not_found")
+		expectError(t, reassign(id, int64(99999)), 404, "not_found")
 		for _, bad := range []any{0, -1, nil, "abc"} {
 			expectError(t, reassign(id, bad), 400, "invalid_request")
 		}
@@ -460,15 +463,15 @@ func TestAdminReassignDriver(t *testing.T) {
 		_, rival := newUser(t, "rival@example.com", "customer")
 		stale := book(t, rival, other, "with_driver", 40, 43)
 		expectStatus(t, stale, 201)
-		eq(t, stale.num("data", "driver_id"), target, "the rival holds the target")
+		eq(t, stale.str("data", "driver_id"), publicOf("drivers", target), "the rival holds the target")
 		mustExec(t, "UPDATE drivers SET status = 'active' WHERE id = $1", budi)
 		mid := bookConfirmed(t, customer, carA, "with_driver", 40, 43)
 		expectStatus(t, mid, 201)
-		eq(t, mid.num("data", "driver_id"), budi, "Budi is assigned because the target is on hold")
-		expectError(t, reassign(mid.num("data", "id"), target), 409, "driver_unavailable")
-		expireHold(t, stale.num("data", "id"))
-		expectStatus(t, reassign(mid.num("data", "id"), target), 200)
-		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", stale.num("data", "id")), "expired", "the old hold is marked expired")
+		eq(t, mid.str("data", "driver_id"), publicOf("drivers", budi), "Budi is assigned because the target is on hold")
+		expectError(t, reassign(mid.dbID("bookings"), target), 409, "driver_unavailable")
+		expireHold(t, stale.dbID("bookings"))
+		expectStatus(t, reassign(mid.dbID("bookings"), target), 200)
+		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", stale.dbID("bookings")), "expired", "the old hold is marked expired")
 	})
 	t.Run("only for with_driver and an active status", func(t *testing.T) {
 		target := scalar[int64](t, "SELECT id FROM drivers WHERE full_name = 'Target'")
@@ -477,17 +480,17 @@ func TestAdminReassignDriver(t *testing.T) {
 		for _, status := range []string{"returned", "completed", "cancelled", "expired"} {
 			probe := bookConfirmed(t, customer, newCar(t, "p-"+status, 100000, 50000), "with_driver", 70, 72)
 			expectStatus(t, probe, 201)
-			setStatus(t, probe.num("data", "id"), status)
-			expectError(t, reassign(probe.num("data", "id"), target), 409, "invalid_state")
+			setStatus(t, probe.dbID("bookings"), status)
+			expectError(t, reassign(probe.dbID("bookings"), target), 409, "invalid_state")
 		}
 		picked := bookConfirmed(t, customer, newCar(t, "p-picked", 100000, 50000), "with_driver", 90, 92)
 		expectStatus(t, picked, 201)
-		setStatus(t, picked.num("data", "id"), "picked_up")
-		expectStatus(t, reassign(picked.num("data", "id"), target), 200)
+		setStatus(t, picked.dbID("bookings"), "picked_up")
+		expectStatus(t, reassign(picked.dbID("bookings"), target), 200)
 	})
 	t.Run("booking does not exist", func(t *testing.T) {
 		expectError(t, reassign(99999, andi), 404, "not_found")
-		expectError(t, call(t, "PATCH", "/admin/bookings/abc/driver", admin, map[string]any{"driver_id": andi}), 404, "not_found")
+		expectError(t, call(t, "PATCH", "/admin/bookings/abc/driver", admin, map[string]any{"driver_id": publicOf("drivers", andi)}), 404, "not_found")
 	})
 }
 
@@ -619,9 +622,9 @@ func TestConcurrentAdminOperations(t *testing.T) {
 		expectStatus(t, b, 201)
 		mustExec(t, "UPDATE drivers SET status = 'active'")
 		_, _ = first, second
-		ids := []int64{a.num("data", "id"), b.num("data", "id")}
+		ids := []int64{a.dbID("bookings"), b.dbID("bookings")}
 		results := parallel(2, func(i int) response {
-			return call(t, "PATCH", adminBookingPath(ids[i], "driver"), admin, map[string]any{"driver_id": target})
+			return call(t, "PATCH", adminBookingPath(ids[i], "driver"), admin, map[string]any{"driver_id": publicOf("drivers", target)})
 		})
 		succeeded := 0
 		for _, r := range results {

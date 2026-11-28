@@ -113,7 +113,7 @@ func TestOrderID(t *testing.T) {
 
 func TestServiceWithoutKeysIsUnavailable(t *testing.T) {
 	service := NewService(nil, nil, nil, "", "")
-	if _, err := service.Pay(context.Background(), 1, 1); !errors.Is(err, errUnavailable) {
+	if _, err := service.Pay(context.Background(), "", 1); !errors.Is(err, errUnavailable) {
 		t.Fatalf("Pay without a server key must return errUnavailable, got %v", err)
 	}
 	if err := service.HandleNotification(context.Background(), []byte(`{"order_id":"x"}`)); !errors.Is(err, errUnavailable) {

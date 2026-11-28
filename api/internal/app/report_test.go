@@ -371,7 +371,9 @@ func TestReportTopCars(t *testing.T) {
 		eq(t, ties.str("data", 2, "slug"), "z-car", "alphabetical slug for the rest")
 	})
 	t.Run("an empty period produces an array", func(t *testing.T) {
-		empty := call(t, "GET", "/reports/top-cars"+rangeQuery("2030-01-01", "2030-02-01"), data.management, nil)
+		reset(t)
+		_, management := newUser(t, "mgmt@example.com", "management")
+		empty := call(t, "GET", "/reports/top-cars"+rangeQuery("2030-01-01", "2030-02-01"), management, nil)
 		if _, ok := empty.get("data").([]any); !ok {
 			t.Fatalf("data must be [], got %v", empty.get("data"))
 		}
