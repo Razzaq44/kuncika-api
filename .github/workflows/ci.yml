@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
 jobs:
@@ -141,6 +142,63 @@ jobs:
           test "$(stat -c %a "$dir/db.env")" = 600
           if bash scripts/provision.sh ci-partner --superadmin-email owner@ci.test; then echo "a second provisioning must be refused"; exit 1; fi
           docker compose --project-directory "$dir" ps
+      - name: upgrade the partner to a new image
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:18080
+          dir="$PROVISION_ROOT/ci-partner"
+          password_of() { sed -n "s/^$1 password: *//p" "$RUNNER_TEMP/provision.out"; }
+          docker build --build-arg VERSION=v2.0.0 -t rentcar-ci:v2.0.0 api
+          bash scripts/upgrade.sh ci-partner --image rentcar-ci:v2.0.0
+
+          curl -fsS "$base/healthz" | python3 -c 'import json,sys; version = json.load(sys.stdin)["version"]; assert version == "v2.0.0", version'
+          grep -q 'image: "rentcar-ci:v2.0.0"' "$dir/docker-compose.yml"
+          grep -q '^image=rentcar-ci:v2.0.0$' "$dir/partner.conf"
+
+          backup=$(ls "$dir"/backups/pre-upgrade-*.sql.gz | head -n 1)
+          test "$(stat -c %a "$backup")" = 600
+          gzip -dc "$backup" | grep -q 'CREATE TABLE public.users'
+
+          token=$(curl -fsS -X POST "$base/api/v1/auth/login" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"owner@ci.test\",\"password\":\"$(password_of Superadmin)\"}" |
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["access_token"])')
+          curl -fsS "$base/api/v1/settings" -H "Authorization: Bearer $token" | python3 -c '
+          import json, sys
+          values = {item["key"]: item["value"] for item in json.load(sys.stdin)["data"]}
+          assert values["booking.max_rental_days"] == 14, values
+          print("the account and the settings survived the upgrade")'
+      - name: a broken image is rolled back
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:18080
+          dir="$PROVISION_ROOT/ci-partner"
+          printf 'FROM alpine:3.21\n' | docker build -t rentcar-ci:broken -
+          if bash scripts/upgrade.sh ci-partner --image rentcar-ci:broken; then
+            echo "an image that cannot run must fail the upgrade"
+            exit 1
+          fi
+          curl -fsS "$base/healthz" | python3 -c 'import json,sys; version = json.load(sys.stdin)["version"]; assert version == "v2.0.0", version'
+          grep -q 'image: "rentcar-ci:v2.0.0"' "$dir/docker-compose.yml"
+          grep -q '^image=rentcar-ci:v2.0.0$' "$dir/partner.conf"
+          test "$(ls "$dir"/backups/pre-upgrade-*.sql.gz | wc -l)" -eq 2
+      - name: a backup can be restored
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:18080
+          dir="$PROVISION_ROOT/ci-partner"
+          compose() { docker compose --project-directory "$dir" "$@"; }
+          password_of() { sed -n "s/^$1 password: *//p" "$RUNNER_TEMP/provision.out"; }
+          backup=$(ls "$dir"/backups/pre-upgrade-*.sql.gz | head -n 1)
+
+          compose stop api
+          compose exec -T db psql -U rentcar -d postgres -c 'DROP DATABASE rentcar WITH (FORCE)' -c 'CREATE DATABASE rentcar'
+          gzip -dc "$backup" | compose exec -T db psql -U rentcar -d rentcar -v ON_ERROR_STOP=1 -q
+          compose up -d
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null "$base/healthz" && break; sleep 2; done
+
+          curl -fsS -X POST "$base/api/v1/auth/login" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"owner@ci.test\",\"password\":\"$(password_of Superadmin)\"}" > /dev/null
+          echo "the restored database accepts the superadmin"
       - name: remove the partner
         if: always()
         run: |

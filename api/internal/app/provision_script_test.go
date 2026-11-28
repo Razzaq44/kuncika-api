@@ -22,12 +22,20 @@ case "$*" in
 *" run "*) echo "STAFF_PASSWORD=${STAFF_PASSWORD:-<unset>} :: $*" >> "$FAKE_LOG.run" ;;
 esac
 [[ -n "${FAKE_FAIL_ON:-}" && "$*" == *"$FAKE_FAIL_ON"* ]] && exit 1
+case "$*" in
+*pg_dump*) [[ -n "${FAKE_EMPTY_DUMP:-}" ]] || echo "-- a fake database dump, long enough to look like one: CREATE TABLE users (id int);" ;;
+esac
 exit 0
 `
 
 const fakeCurl = `#!/usr/bin/env bash
 echo "curl $*" >> "$FAKE_LOG"
-[[ -z "${FAKE_CURL_FAILS:-}" ]]
+[[ -z "${FAKE_CURL_FAILS:-}" ]] || exit 22
+if [[ -n "${FAKE_BAD_IMAGE:-}" ]] && grep -q "$FAKE_BAD_IMAGE" "$PROVISION_ROOT"/*/docker-compose.yml; then exit 22; fi
+case "$*" in
+*/dev/null*) ;;
+*) echo "{\"status\":\"ok\",\"version\":\"${FAKE_VERSION:-dev}\"}" ;;
+esac
 `
 
 type provisionResult struct {
@@ -216,6 +224,8 @@ func TestProvisionMinimal(t *testing.T) {
 	contains(t, env, "GIN_MODE='release'", ".env")
 	lacks(t, env, "TRUSTED_PROXIES", ".env without a domain")
 
+	eq(t, r.file(t, "acme", "partner.conf"), "slug=acme\nport=8080\nimage=build\n", "partner.conf")
+	contains(t, compose, "image: postgres:16-alpine", "the database image stays unquoted")
 	contains(t, compose, "name: rentcar-acme", "compose")
 	contains(t, compose, `- "8080:8080"`, "compose")
 	contains(t, compose, "condition: service_completed_successfully", "compose")
@@ -322,6 +332,7 @@ func TestProvisionWithEveryOption(t *testing.T) {
 	lacks(t, env, "the partner's own keys", ".env (comments are not copied)")
 	lacks(t, env, "\r", ".env line endings")
 
+	eq(t, r.file(t, "acme-co", "partner.conf"), "slug=acme-co\nport=9090\nimage=ghcr.io/acme/rentcar:1.2.0\n", "partner.conf")
 	contains(t, compose, "name: rentcar-acme-co", "compose")
 	contains(t, compose, `image: "ghcr.io/acme/rentcar:1.2.0"`, "compose")
 	lacks(t, compose, "build:", "compose with a published image")

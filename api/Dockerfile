@@ -1,9 +1,10 @@
 FROM golang:1.26-alpine AS build
+ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -o /out/api ./cmd/api \
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X go-rent/api/internal/platform.Version=${VERSION}" -o /out/api ./cmd/api \
  && CGO_ENABLED=0 go build -trimpath -o /out/migrate ./cmd/migrate \
  && CGO_ENABLED=0 go build -trimpath -o /out/createuser ./cmd/createuser \
  && CGO_ENABLED=0 go build -trimpath -o /out/bootstrap ./cmd/bootstrap

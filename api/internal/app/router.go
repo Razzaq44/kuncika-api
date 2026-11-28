@@ -47,7 +47,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 		platform.MaxBody(platform.MaxJSONBodyBytes),
 	)
 	router.GET("/healthz", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok"})
+		c.JSON(200, gin.H{"status": "ok", "version": platform.Version})
 	})
 	router.GET("/openapi.yaml", func(c *gin.Context) {
 		c.Data(200, "application/yaml; charset=utf-8", docs.Spec)

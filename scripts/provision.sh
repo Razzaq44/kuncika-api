@@ -243,6 +243,13 @@ if [[ -n $domain ]]; then
 	chmod 644 "$dir/Caddyfile"
 fi
 
+{
+	echo "slug=$slug"
+	echo "port=$port"
+	echo "image=${image:-build}"
+} >"$dir/partner.conf"
+chmod 644 "$dir/partner.conf"
+
 compose() {
 	docker compose --project-directory "$dir" "$@"
 }

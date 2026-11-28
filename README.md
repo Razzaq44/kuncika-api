@@ -75,6 +75,7 @@ api/
   cmd/createuser     create an admin, management or superadmin user
   cmd/bootstrap      first-run setup of a partner: the superadmin and its initial settings
 scripts/provision.sh   set up one standalone partner deployment on a server
+scripts/upgrade.sh     move a provisioned partner to a new version, with a backup and a rollback
   docs/              openapi.yaml, embedded and served by the API
   internal/
     app/             router, server lifecycle, integration tests
@@ -144,6 +145,27 @@ It creates `/opt/rentcar/acme` (`PROVISION_ROOT` changes the place) with a compo
 - `--image` uses a published image instead of building from the checkout.
 
 A partner is provisioned once: the script refuses an existing folder, and prints the command that undoes a failed run. `cmd/bootstrap` does the in-container part and validates the settings file before it creates anything.
+
+### Releases and upgrades
+
+A version is a Git tag such as `v1.2.0`. Pushing it runs `.github/workflows/release.yml`, which refuses to continue unless every CI job of that commit is green, builds the image with the version compiled in (`GET /healthz` reports it), provisions a throw-away partner from that image to prove it starts, and only then pushes `ghcr.io/<owner>/rentcar-api:v1.2.0`. A published version is never overwritten. The workflow can also be started by hand with `publish` switched off to try a build without publishing it.
+
+```bash
+bash scripts/upgrade.sh acme --image ghcr.io/<owner>/rentcar-api:v1.2.0
+```
+
+`upgrade.sh` first dumps the database to `backups/pre-upgrade-<time>.sql.gz` in the partner's folder (mode 600) and stops if the dump fails or is empty. It then saves the current configuration as `docker-compose.yml.before-<time>`, points the migrate and api services at the new image, starts them (the migrations run first), waits for `/healthz` and prints the version the API reports. If the new version does not come up, it restores the saved configuration and starts the previous version again. The database is **not** restored automatically: migrations only add, so the previous version runs on the new schema, and restoring would lose the writes made since the backup. A partner that was built from a checkout is upgraded by running `upgrade.sh <slug>` without `--image`, which rebuilds it; that mode has no previous image to roll back to.
+
+To restore a backup on purpose (this replaces the whole database), from the partner's folder:
+
+```bash
+docker compose stop api
+docker compose exec -T db psql -U rentcar -d postgres -c 'DROP DATABASE rentcar WITH (FORCE)' -c 'CREATE DATABASE rentcar'
+gunzip -c backups/pre-upgrade-<time>.sql.gz | docker compose exec -T db psql -U rentcar -d rentcar -v ON_ERROR_STOP=1 -q
+docker compose up -d
+```
+
+The `provision` CI job runs exactly these steps after an upgrade and a rolled-back upgrade.
 
 ### Migrations
 
