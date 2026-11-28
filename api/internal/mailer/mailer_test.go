@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -23,8 +24,8 @@ type fakeSMTP struct {
 	listener  net.Listener
 	mu        sync.Mutex
 	mails     []capturedMail
-	rejectTo  bool
-	stall     bool
+	rejectTo  atomic.Bool
+	stall     atomic.Bool
 	port      int
 	host      string
 	connected chan struct{}
@@ -54,7 +55,7 @@ func startSMTP(t *testing.T) *fakeSMTP {
 func (s *fakeSMTP) serve(connection net.Conn) {
 	defer connection.Close()
 	s.connected <- struct{}{}
-	if s.stall {
+	if s.stall.Load() {
 		time.Sleep(5 * time.Second)
 		return
 	}
@@ -79,7 +80,7 @@ func (s *fakeSMTP) serve(connection net.Conn) {
 			mail.from = strings.Trim(strings.TrimPrefix(line, "MAIL FROM:"), "<>")
 			write("250 ok")
 		case strings.HasPrefix(line, "RCPT TO:"):
-			if s.rejectTo {
+			if s.rejectTo.Load() {
 				write("550 no such user")
 				continue
 			}
@@ -200,7 +201,7 @@ func TestSMTPSenderRejectsHeaderInjection(t *testing.T) {
 
 func TestSMTPSenderReportsServerRefusal(t *testing.T) {
 	server := startSMTP(t)
-	server.rejectTo = true
+	server.rejectTo.Store(true)
 	err := newSender(server, "", "").Send(context.Background(), Message{To: "ghost@example.com", Subject: "Hi", Text: "x"})
 	if err == nil || !strings.Contains(err.Error(), "550") {
 		t.Fatalf("want the 550 refusal, got %v", err)
@@ -222,7 +223,7 @@ func TestSMTPSenderFailsWhenNobodyListens(t *testing.T) {
 
 func TestSMTPSenderStopsWaitingWhenTheContextExpires(t *testing.T) {
 	server := startSMTP(t)
-	server.stall = true
+	server.stall.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	started := time.Now()
