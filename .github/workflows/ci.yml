@@ -181,24 +181,44 @@ jobs:
           grep -q 'image: "rentcar-ci:v2.0.0"' "$dir/docker-compose.yml"
           grep -q '^image=rentcar-ci:v2.0.0$' "$dir/partner.conf"
           test "$(ls "$dir"/backups/pre-upgrade-*.sql.gz | wc -l)" -eq 2
+      - name: backups are kept and trimmed
+        run: |
+          set -euo pipefail
+          dir="$PROVISION_ROOT/ci-partner"
+          for _ in 1 2 3; do bash scripts/backup.sh ci-partner --keep 2; done
+          test "$(ls "$dir"/backups/backup-*.sql.gz | wc -l)" -eq 2
+          newest=$(ls "$dir"/backups/backup-*.sql.gz | sort | tail -n 1)
+          test "$(stat -c %a "$newest")" = 600
+          gzip -dc "$newest" | grep -q 'CREATE TABLE public.users'
+          bash scripts/backup.sh ci-partner --keep 1 --dest "$RUNNER_TEMP/offsite"
+          test "$(ls "$RUNNER_TEMP/offsite" | wc -l)" -eq 1
+          test "$(ls "$dir"/backups/pre-upgrade-*.sql.gz | wc -l)" -le 5
+          test ! -e "$dir/backups/.lock"
       - name: a backup can be restored
         run: |
           set -euo pipefail
           base=http://127.0.0.1:18080
           dir="$PROVISION_ROOT/ci-partner"
-          compose() { docker compose --project-directory "$dir" "$@"; }
           password_of() { sed -n "s/^$1 password: *//p" "$RUNNER_TEMP/provision.out"; }
-          backup=$(ls "$dir"/backups/pre-upgrade-*.sql.gz | head -n 1)
+          login_status() {
+            curl -s -o /dev/null -w '%{http_code}' -X POST "$base/api/v1/auth/login" -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$1\",\"password\":\"$2\"}"
+          }
+          backup=$(ls "$dir"/backups/backup-*.sql.gz | sort | tail -n 1)
 
-          compose stop api
-          compose exec -T db psql -U rentcar -d postgres -c 'DROP DATABASE rentcar WITH (FORCE)' -c 'CREATE DATABASE rentcar'
-          gzip -dc "$backup" | compose exec -T db psql -U rentcar -d rentcar -v ON_ERROR_STOP=1 -q
-          compose up -d
-          for _ in $(seq 1 30); do curl -fsS -o /dev/null "$base/healthz" && break; sleep 2; done
+          curl -fsS -o /dev/null -X POST "$base/api/v1/auth/register" -H 'Content-Type: application/json' \
+            -d '{"email":"late@ci.test","password":"late-user-pass","full_name":"Late User"}'
+          test "$(login_status late@ci.test late-user-pass)" = 200
 
-          curl -fsS -X POST "$base/api/v1/auth/login" -H 'Content-Type: application/json' \
-            -d "{\"email\":\"owner@ci.test\",\"password\":\"$(password_of Superadmin)\"}" > /dev/null
-          echo "the restored database accepts the superadmin"
+          bash scripts/restore.sh ci-partner "$backup"  && { echo "restore must demand --yes"; exit 1; } || true
+          bash scripts/restore.sh ci-partner "$backup" --yes
+
+          test "$(login_status late@ci.test late-user-pass)" = 401
+          test "$(login_status owner@ci.test "$(password_of Superadmin)")" = 200
+          curl -fsS "$base/healthz" > /dev/null
+          safety=$(ls "$dir"/backups/pre-restore-*.sql.gz | head -n 1)
+          gzip -dc "$safety" | grep -q 'late@ci.test'
+          echo "the restore went back in time and the safety copy kept the newer data"
       - name: remove the partner
         if: always()
         run: |

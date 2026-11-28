@@ -78,6 +78,8 @@ api/
   cmd/bootstrap      first-run setup of a partner: the superadmin and its initial settings
 scripts/provision.sh   set up one standalone partner deployment on a server
 scripts/upgrade.sh     move a provisioned partner to a new version, with a backup and a rollback
+scripts/backup.sh      dump a partner's database and keep the newest backups
+scripts/restore.sh     replace a partner's database with a backup, after a safety copy
   docs/              openapi.yaml, embedded and served by the API
   internal/
     app/             router, server lifecycle, integration tests
@@ -145,6 +147,7 @@ It creates `/opt/rentcar/acme` (`PROVISION_ROOT` changes the place) with a compo
 - `--env-file` carries the partner's own Midtrans, Supabase, SMTP and `APP_URL` values as `KEY=VALUE` lines. Only those keys are accepted, so it cannot override the database or the JWT secret.
 - `--domain` adds Caddy for automatic HTTPS (the DNS record must already point at the host), keeps the API on 127.0.0.1 and trusts only Caddy's forwarded addresses for rate limiting.
 - `--image` uses a published image instead of building from the checkout.
+- `--install-cron` (needs root) schedules a daily backup in `/etc/cron.d/rentcar-backup-<slug>`, at 02:30 server time or at `--backup-time HH:MM`; without it nothing is scheduled and the summary says so.
 
 A partner is provisioned once: the script refuses an existing folder, and prints the command that undoes a failed run. `cmd/bootstrap` does the in-container part and validates the settings file before it creates anything.
 
@@ -158,16 +161,19 @@ bash scripts/upgrade.sh acme --image ghcr.io/<owner>/rentcar-api:v1.2.0
 
 `upgrade.sh` first dumps the database to `backups/pre-upgrade-<time>.sql.gz` in the partner's folder (mode 600) and stops if the dump fails or is empty. It then saves the current configuration as `docker-compose.yml.before-<time>`, points the migrate and api services at the new image, starts them (the migrations run first), waits for `/healthz` and prints the version the API reports. If the new version does not come up, it restores the saved configuration and starts the previous version again. The database is **not** restored automatically: migrations only add, so the previous version runs on the new schema, and restoring would lose the writes made since the backup. A partner that was built from a checkout is upgraded by running `upgrade.sh <slug>` without `--image`, which rebuilds it; that mode has no previous image to roll back to.
 
-To restore a backup on purpose (this replaces the whole database), from the partner's folder:
+### Backups and restores
 
 ```bash
-docker compose stop api
-docker compose exec -T db psql -U rentcar -d postgres -c 'DROP DATABASE rentcar WITH (FORCE)' -c 'CREATE DATABASE rentcar'
-gunzip -c backups/pre-upgrade-<time>.sql.gz | docker compose exec -T db psql -U rentcar -d rentcar -v ON_ERROR_STOP=1 -q
-docker compose up -d
+bash scripts/backup.sh acme                        # dump now, keep the newest 14 backups
+bash scripts/backup.sh acme --keep 30 --dest /mnt/offsite/acme   # also copy to another disk and keep 30 there
+bash scripts/restore.sh acme /opt/rentcar/acme/backups/backup-<time>.sql.gz --yes
 ```
 
-The `provision` CI job runs exactly these steps after an upgrade and a rolled-back upgrade.
+`backup.sh` writes a gzip-compressed SQL dump to the partner's `backups/` folder (mode 600) through a temporary file, so a failed or empty dump never leaves a bad backup behind, and it **deletes nothing unless the new backup succeeded**. It trims the scheduled backups to `--keep`, the copies made before upgrades (`pre-upgrade-*`) and before restores (`pre-restore-*`) to the newest 5 each, and never touches any other file. A lock folder stops two runs from overlapping (a lock older than three hours is taken over). `--dest` copies the new backup to another folder, such as a mounted disk, and trims that folder too; shipping files off the server (rsync, rclone, object storage) is left to you. With `provision.sh --install-cron` a daily run is scheduled and logs to `backups/backup.log`.
+
+`restore.sh` replaces the whole database with a backup made by `backup.sh` or `upgrade.sh`, and refuses to run without `--yes`. It checks the file is a usable dump, makes a safety copy of the current database first (`pre-restore-*`), stops the API, recreates the database, loads the dump, runs the migrations (so a backup from an older version fits the running code) and starts the API again. If loading fails it stops there, leaves the API stopped and names the safety copy. A backup taken on a newer version than the running code cannot be restored by it, because the migrations that backup already contains are unknown to the older code.
+
+The `provision` CI job exercises all of this on real Docker: repeated backups with trimming and a copy folder, then a restore that goes back in time and a safety copy that still holds the newer data.
 
 ### Migrations
 
@@ -194,7 +200,7 @@ Supabase servers. Notable properties:
 
 ## Known limits
 
-- **Provisioning covers the first setup only.** Upgrading a partner to a new version, backups and restores are manual for now. The script is tested with a fake `docker` in the Go tests and for real, on Docker, by the `provision` CI job; it has not been run on a production VPS.
+- **The operations scripts have not run on a production VPS.** `provision.sh`, `upgrade.sh`, `backup.sh` and `restore.sh` are tested with a fake `docker` in the Go tests and, on real Docker, by the `provision` CI job. Backups stay on the same server unless you use `--dest` or copy them away yourself, and no script monitors that the schedule keeps running.
 - **Email is only tested against a fake SMTP server,** not a real provider. Mail is fire-and-forget: there is no retry queue, so an email lost to an SMTP outage is not resent (the user can ask again).
 - **Commission statements are records, not invoices sent out.** The API issues, tracks and settles them, but it does not email or print them, does not collect the money, and does not notify anyone when one becomes overdue. Only the superadmin account can use these endpoints, so an automated billing job needs its own login for now.
 - **Refunds are recorded, not paid.** The refund amount and rule are applied in the database; the money is returned

@@ -22,8 +22,11 @@ Sets up one standalone partner deployment (its own database and API) on this hos
   --domain <host>             serve HTTPS for this host through Caddy (the DNS record must already point here)
   --port <number>             port of the API on this host, default 8080
   --image <name>              use a published image instead of building from this checkout
+  --install-cron              schedule a daily database backup (scripts/backup.sh) in /etc/cron.d; needs root
+  --backup-time <HH:MM>       the time of that backup, default 02:30 server time
 
-Environment: PROVISION_ROOT (default /opt/rentcar) is where the partner's folder is created.
+Environment: PROVISION_ROOT (default /opt/rentcar) is where the partner's folder is created;
+CRON_DIR (default /etc/cron.d) is where --install-cron writes its schedule.
 EOF
 }
 
@@ -53,6 +56,9 @@ env_file=""
 domain=""
 port="8080"
 image=""
+install_cron=""
+backup_time="02:30"
+time_pattern='^([01][0-9]|2[0-3]):[0-5][0-9]$'
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -60,7 +66,11 @@ while [[ $# -gt 0 ]]; do
 		usage
 		exit 0
 		;;
-	--superadmin-email | --superadmin-name | --admin-email | --admin-name | --settings | --env-file | --domain | --port | --image)
+	--install-cron)
+		install_cron=1
+		shift
+		;;
+	--superadmin-email | --superadmin-name | --admin-email | --admin-name | --settings | --env-file | --domain | --port | --image | --backup-time)
 		[[ $# -ge 2 && -n $2 ]] || fail "$1 needs a value"
 		case "$1" in
 		--superadmin-email) superadmin_email="$2" ;;
@@ -72,6 +82,7 @@ while [[ $# -gt 0 ]]; do
 		--domain) domain="$2" ;;
 		--port) port="$2" ;;
 		--image) image="$2" ;;
+		--backup-time) backup_time="$2" ;;
 		esac
 		shift 2
 		;;
@@ -116,6 +127,10 @@ if [[ -n $env_file ]]; then
 	done <"$env_file"
 fi
 
+[[ $backup_time =~ $time_pattern ]] || fail "--backup-time must be a time like 02:30"
+cron_dir="${CRON_DIR:-/etc/cron.d}"
+if [[ -n $install_cron && ! -w $cron_dir ]]; then fail "cannot write to $cron_dir; run as root or leave out --install-cron"; fi
+
 command -v docker >/dev/null 2>&1 || fail "docker is not installed"
 docker compose version >/dev/null 2>&1 || fail "the docker compose plugin is not installed"
 command -v curl >/dev/null 2>&1 || fail "curl is not installed"
@@ -133,7 +148,7 @@ on_exit() {
 trap on_exit EXIT
 
 umask 077
-mkdir -p "$dir"
+mkdir -p "$dir/backups"
 created=1
 
 db_password="$(random_hex 16)"
@@ -287,11 +302,25 @@ if [[ -n $domain ]]; then
 else
 	url="http://localhost:$port"
 fi
+if [[ -n $install_cron ]]; then
+	cron_file="$cron_dir/rentcar-backup-$slug"
+	{
+		echo "# Daily database backup of the rentcar partner $slug"
+		echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+		echo "PROVISION_ROOT=$deploy_root"
+		echo "$((10#${backup_time#*:})) $((10#${backup_time%%:*})) * * * root bash \"$root/scripts/backup.sh\" \"$slug\" >> \"$dir/backups/backup.log\" 2>&1"
+	} >"$cron_file"
+	chmod 644 "$cron_file"
+	backups="Backups:              daily at $backup_time server time ($cron_file), the newest 14 are kept"
+else
+	backups="Backups:              none scheduled; run scripts/backup.sh $slug, or provision with --install-cron"
+fi
 cat <<EOF
 
 Partner "$slug" is ready.
 API:                  $url
 Configuration:        $dir  (.env holds the secrets; keep it private)
+$backups
 Superadmin email:     $superadmin_email
 Superadmin password:  $superadmin_password
 EOF

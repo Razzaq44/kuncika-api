@@ -24,6 +24,7 @@ esac
 [[ -n "${FAKE_FAIL_ON:-}" && "$*" == *"$FAKE_FAIL_ON"* ]] && exit 1
 case "$*" in
 *pg_dump*) [[ -n "${FAKE_EMPTY_DUMP:-}" ]] || echo "-- a fake database dump, long enough to look like one: CREATE TABLE users (id int);" ;;
+*" psql "*) cat >> "$FAKE_LOG.stdin" ;;
 esac
 exit 0
 `
@@ -43,6 +44,7 @@ type provisionResult struct {
 	code           int
 	log            string
 	runLog         string
+	stdin          string
 	root           string
 }
 
@@ -95,7 +97,7 @@ func runProvision(t *testing.T, script string, env []string, args ...string) pro
 	}
 	return provisionResult{
 		stdout: strings.ReplaceAll(stdout.String(), "\r", ""), stderr: stderr.String(), code: code,
-		log: read(logFile), runLog: read(logFile + ".run"), root: root,
+		log: read(logFile), runLog: read(logFile + ".run"), stdin: read(logFile + ".stdin"), root: root,
 	}
 }
 
@@ -403,4 +405,86 @@ func TestProvisionFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProvisionInstallsABackupSchedule(t *testing.T) {
+	script := provisionScript(t)
+	args := []string{"acme", "--superadmin-email", "owner@acme.test"}
+
+	t.Run("the default time", func(t *testing.T) {
+		cronDir := t.TempDir()
+		r := runProvision(t, script, []string{"CRON_DIR=" + filepath.ToSlash(cronDir)}, append(args, "--install-cron")...)
+		eq(t, r.code, 0, "exit code: "+r.stderr)
+		content, err := os.ReadFile(filepath.Join(cronDir, "rentcar-backup-acme"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.ReplaceAll(string(content), "\r", "")
+		contains(t, text, "# Daily database backup of the rentcar partner acme\n", "the cron file")
+		contains(t, text, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n", "a PATH cron can use")
+		contains(t, text, "PROVISION_ROOT=", "the folder of the partners")
+		if !regexp.MustCompile(`(?m)^30 2 \* \* \* root bash ".+/scripts/backup\.sh" "acme" >> ".+/acme/backups/backup\.log" 2>&1$`).MatchString(text) {
+			t.Fatalf("the schedule line is wrong:\n%s", text)
+		}
+		contains(t, r.stdout, "daily at 02:30 server time", "the summary")
+		if !r.exists("acme", "backups") {
+			t.Fatal("the backups folder must exist for the first run")
+		}
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(filepath.Join(cronDir, "rentcar-backup-acme"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			eq(t, info.Mode().Perm(), os.FileMode(0o644), "cron files must not be writable by others")
+		}
+	})
+	t.Run("a chosen time", func(t *testing.T) {
+		cronDir := t.TempDir()
+		r := runProvision(t, script, []string{"CRON_DIR=" + filepath.ToSlash(cronDir)}, append(args, "--install-cron", "--backup-time", "23:05")...)
+		eq(t, r.code, 0, "exit code: "+r.stderr)
+		content, _ := os.ReadFile(filepath.Join(cronDir, "rentcar-backup-acme"))
+		contains(t, string(content), "\n5 23 * * * root bash", "leading zeros are removed")
+		contains(t, r.stdout, "daily at 23:05", "the summary")
+	})
+	t.Run("midnight", func(t *testing.T) {
+		cronDir := t.TempDir()
+		r := runProvision(t, script, []string{"CRON_DIR=" + filepath.ToSlash(cronDir)}, append(args, "--install-cron", "--backup-time", "00:00")...)
+		eq(t, r.code, 0, "exit code: "+r.stderr)
+		content, _ := os.ReadFile(filepath.Join(cronDir, "rentcar-backup-acme"))
+		contains(t, string(content), "\n0 0 * * * root bash", "midnight")
+	})
+	t.Run("nothing is scheduled without the flag", func(t *testing.T) {
+		cronDir := t.TempDir()
+		r := runProvision(t, script, []string{"CRON_DIR=" + filepath.ToSlash(cronDir)}, args...)
+		eq(t, r.code, 0, "exit code: "+r.stderr)
+		eq(t, len(listBackups(t, cronDir)), 0, "no cron file")
+		contains(t, r.stdout, "none scheduled", "the summary says so")
+		if !r.exists("acme", "backups") {
+			t.Fatal("the backups folder exists for manual backups too")
+		}
+	})
+	t.Run("a bad time is rejected before anything is created", func(t *testing.T) {
+		for _, bad := range []string{"25:00", "2:30", "02:60", "noon", "0230", "02:30:00", "-1:00"} {
+			cronDir := t.TempDir()
+			r := runProvision(t, script, []string{"CRON_DIR=" + filepath.ToSlash(cronDir)}, append(args, "--install-cron", "--backup-time", bad)...)
+			eq(t, r.code, 2, bad+": exit code")
+			entries, _ := os.ReadDir(r.root)
+			eq(t, len(entries), 0, bad+": no folder")
+			eq(t, len(listBackups(t, cronDir)), 0, bad+": no cron file")
+		}
+	})
+	t.Run("a cron folder that cannot be written is rejected before anything is created", func(t *testing.T) {
+		missing := filepath.ToSlash(filepath.Join(t.TempDir(), "no-such-folder"))
+		r := runProvision(t, script, []string{"CRON_DIR=" + missing}, append(args, "--install-cron")...)
+		eq(t, r.code, 2, "exit code")
+		contains(t, r.stderr, "cannot write to", "stderr")
+		entries, _ := os.ReadDir(r.root)
+		eq(t, len(entries), 0, "no folder")
+	})
+	t.Run("a failed provisioning leaves no schedule behind", func(t *testing.T) {
+		cronDir := t.TempDir()
+		r := runProvision(t, script, []string{"CRON_DIR=" + filepath.ToSlash(cronDir), "FAKE_CURL_FAILS=1"}, append(args, "--install-cron")...)
+		eq(t, r.code, 1, "exit code")
+		eq(t, len(listBackups(t, cronDir)), 0, "no cron file for a partner that did not come up")
+	})
 }
