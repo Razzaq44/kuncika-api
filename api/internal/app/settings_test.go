@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -70,8 +71,8 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 
 	r := call(t, "GET", settingsPath, token, nil)
 	expectStatus(t, r, 200)
-	eq(t, r.length("data"), 7, "number of settings")
-	want := map[string][4]int64{
+	eq(t, r.length("data"), 9, "number of settings")
+	integers := map[string][4]int64{
 		"booking.max_rental_days":     {30, 30, 1, 365},
 		"booking.hold_minutes":        {15, 15, 1, 1440},
 		"refund.full_min_days_before": {3, 3, 1, 365},
@@ -80,20 +81,128 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 		"commission.rate_bps":         {0, 0, 0, 10000},
 		"commission.flat_fee":         {0, 0, 0, 1000000000},
 	}
+	texts := map[string]struct {
+		value     string
+		maxLength int64
+	}{
+		"booking.code_prefix": {"RC", 6},
+		"email.footer":        {"", 200},
+	}
 	for index := 0; index < r.length("data"); index++ {
 		key := r.str("data", index, "key")
-		expected, known := want[key]
-		if !known {
+		if expected, known := integers[key]; known {
+			eq(t, r.str("data", index, "type"), "integer", key+" type")
+			eq(t, r.num("data", index, "value"), expected[0], key+" value")
+			eq(t, r.num("data", index, "default"), expected[1], key+" default")
+			eq(t, r.num("data", index, "min"), expected[2], key+" min")
+			eq(t, r.num("data", index, "max"), expected[3], key+" max")
+			if r.get("data", index, "max_length") != nil || r.get("data", index, "pattern") != nil {
+				t.Fatalf("%s: an integer has no length or pattern", key)
+			}
+		} else if expected, known := texts[key]; known {
+			eq(t, r.str("data", index, "type"), "text", key+" type")
+			eq(t, r.str("data", index, "value"), expected.value, key+" value")
+			eq(t, r.str("data", index, "default"), expected.value, key+" default")
+			eq(t, r.num("data", index, "max_length"), expected.maxLength, key+" max_length")
+			if r.str("data", index, "pattern") == "" {
+				t.Fatalf("%s: text shows its pattern", key)
+			}
+			if r.get("data", index, "min") != nil || r.get("data", index, "max") != nil {
+				t.Fatalf("%s: text has no range", key)
+			}
+		} else {
 			t.Fatalf("unexpected setting %q", key)
 		}
-		eq(t, r.num("data", index, "value"), expected[0], key+" value")
-		eq(t, r.num("data", index, "default"), expected[1], key+" default")
-		eq(t, r.num("data", index, "min"), expected[2], key+" min")
-		eq(t, r.num("data", index, "max"), expected[3], key+" max")
 		if r.str("data", index, "description") == "" {
 			t.Fatalf("%s needs a description", key)
 		}
 	}
+}
+
+func TestTextSettingsAreStoredAndAudited(t *testing.T) {
+	resetDefaults(t)
+	superadminID, token := newSuperadmin(t)
+
+	r := setSetting(t, token, map[string]any{"booking.code_prefix": "ACME", "email.footer": "Acme Rentals, Jl. Merdeka 1"})
+	expectStatus(t, r, 200)
+	eq(t, settingAny(r, "booking.code_prefix"), any("ACME"), "returned prefix")
+	eq(t, settingAny(r, "email.footer"), any("Acme Rentals, Jl. Merdeka 1"), "returned footer")
+	eq(t, settingAny(call(t, "GET", settingsPath, token, nil), "booking.code_prefix"), any("ACME"), "read back")
+
+	eq(t, scalar[string](t, "SELECT value FROM settings WHERE key = 'booking.code_prefix'"), "ACME", "stored text")
+	eq(t, scalar[string](t, "SELECT old_value FROM settings_audit WHERE key = 'booking.code_prefix'"), "RC", "audit old value is the default")
+	eq(t, scalar[string](t, "SELECT new_value FROM settings_audit WHERE key = 'booking.code_prefix'"), "ACME", "audit new value")
+	eq(t, scalar[string](t, "SELECT old_value FROM settings_audit WHERE key = 'email.footer'"), "", "an empty default is audited as empty")
+	eq(t, scalar[int64](t, "SELECT changed_by FROM settings_audit WHERE key = 'booking.code_prefix'"), superadminID, "audit actor")
+
+	t.Run("the same text again records nothing", func(t *testing.T) {
+		before := auditRows(t)
+		expectStatus(t, setSetting(t, token, map[string]any{"booking.code_prefix": "ACME", "email.footer": "Acme Rentals, Jl. Merdeka 1"}), 200)
+		eq(t, auditRows(t), before, "audit rows")
+	})
+	t.Run("changing the text back is a change", func(t *testing.T) {
+		expectStatus(t, setSetting(t, token, map[string]any{"booking.code_prefix": "RC", "email.footer": ""}), 200)
+		eq(t, scalar[string](t, "SELECT new_value FROM settings_audit WHERE key = 'email.footer' ORDER BY id DESC LIMIT 1"), "", "the footer is cleared")
+		eq(t, scalar[string](t, "SELECT old_value FROM settings_audit WHERE key = 'email.footer' ORDER BY id DESC LIMIT 1"), "Acme Rentals, Jl. Merdeka 1", "the old footer")
+		eq(t, settingAny(call(t, "GET", settingsPath, token, nil), "email.footer"), any(""), "cleared")
+	})
+	t.Run("text, accents and symbols survive unchanged", func(t *testing.T) {
+		footer := "PT Rental Nusantara — Jl. Kebon Jeruk No. 5, Jakarta · ☎ 021-555 · 'quotes' & \"double\" <b>"
+		expectStatus(t, setSetting(t, token, map[string]any{"email.footer": footer}), 200)
+		eq(t, settingAny(call(t, "GET", settingsPath, token, nil), "email.footer"), any(footer), "footer")
+	})
+	t.Run("the boundaries are allowed", func(t *testing.T) {
+		expectStatus(t, setSetting(t, token, map[string]any{"booking.code_prefix": "AB", "email.footer": strings.Repeat("x", 200)}), 200)
+		expectStatus(t, setSetting(t, token, map[string]any{"booking.code_prefix": "ABC123", "email.footer": strings.Repeat("é", 200)}), 200)
+	})
+}
+
+func TestTextSettingsRejectInvalidInput(t *testing.T) {
+	resetDefaults(t)
+	_, token := newSuperadmin(t)
+	invalid := map[string]map[string]any{
+		"a prefix of one character":       {"booking.code_prefix": "A"},
+		"a prefix of seven characters":    {"booking.code_prefix": "ABCDEFG"},
+		"a lower-case prefix":             {"booking.code_prefix": "acme"},
+		"a prefix with a dash":            {"booking.code_prefix": "AC-ME"},
+		"a prefix with a space":           {"booking.code_prefix": "AC ME"},
+		"an empty prefix":                 {"booking.code_prefix": ""},
+		"a prefix with a newline":         {"booking.code_prefix": "AB\n"},
+		"a prefix with an accent":         {"booking.code_prefix": "ÁB"},
+		"a number for the prefix":         {"booking.code_prefix": 12},
+		"null for the prefix":             {"booking.code_prefix": nil},
+		"a list for the prefix":           {"booking.code_prefix": []string{"AB"}},
+		"a footer of 201 characters":      {"email.footer": strings.Repeat("a", 201)},
+		"a footer with a newline":         {"email.footer": "line one\nline two"},
+		"a footer with a carriage return": {"email.footer": "one\rtwo"},
+		"a footer with a tab":             {"email.footer": "one\ttwo"},
+		"a number for the footer":         {"email.footer": 5},
+		"a boolean for the footer":        {"email.footer": true},
+		"text for a number":               {"booking.max_rental_days": "14"},
+		"a boolean for a number":          {"booking.max_rental_days": true},
+		"a fraction for a number":         {"booking.max_rental_days": 14.5},
+	}
+	for name, values := range invalid {
+		t.Run(name, func(t *testing.T) {
+			before, audits := scalar[int](t, "SELECT count(*) FROM settings"), auditRows(t)
+			r := setSetting(t, token, values)
+			expectError(t, r, 400, "invalid_request")
+			for key := range values {
+				if r.str("error", "details", key) == "" {
+					t.Fatalf("the error must name %s: %v", key, r.get("error", "details"))
+				}
+			}
+			eq(t, scalar[int](t, "SELECT count(*) FROM settings"), before, "nothing is stored")
+			eq(t, auditRows(t), audits, "nothing is audited")
+		})
+	}
+	t.Run("one bad text rejects a valid number too", func(t *testing.T) {
+		expectError(t, setSetting(t, token, map[string]any{"booking.hold_minutes": 30, "booking.code_prefix": "bad"}), 400, "invalid_request")
+		eq(t, scalar[int](t, "SELECT count(*) FROM settings WHERE key = 'booking.hold_minutes'"), 0, "the valid value is not applied")
+	})
+	t.Run("a text for an unknown key is unknown", func(t *testing.T) {
+		expectError(t, setSetting(t, token, map[string]any{"brand.name": "Acme"}), 400, "invalid_request")
+	})
 }
 
 func TestSettingsUpdate(t *testing.T) {
@@ -111,14 +220,14 @@ func TestSettingsUpdate(t *testing.T) {
 		eq(t, settingValue(again, "booking.max_rental_days"), 14, "read back")
 		eq(t, scalar[int64](t, "SELECT updated_by FROM settings WHERE key = 'booking.max_rental_days'"), superadminID, "updated_by")
 		eq(t, auditRows(t), 2, "one audit row per changed setting")
-		eq(t, scalar[int](t, "SELECT old_value FROM settings_audit WHERE key = 'booking.max_rental_days'"), 30, "audit old value is the default")
-		eq(t, scalar[int](t, "SELECT new_value FROM settings_audit WHERE key = 'booking.max_rental_days'"), 14, "audit new value")
+		eq(t, scalar[int](t, "SELECT old_value::int FROM settings_audit WHERE key = 'booking.max_rental_days'"), 30, "audit old value is the default")
+		eq(t, scalar[int](t, "SELECT new_value::int FROM settings_audit WHERE key = 'booking.max_rental_days'"), 14, "audit new value")
 		eq(t, scalar[int64](t, "SELECT changed_by FROM settings_audit WHERE key = 'booking.max_rental_days'"), superadminID, "audit actor")
 	})
 	t.Run("the audit remembers the previous override", func(t *testing.T) {
 		expectStatus(t, setSetting(t, token, map[string]any{"booking.max_rental_days": 7}), 200)
-		eq(t, scalar[int](t, "SELECT old_value FROM settings_audit WHERE key = 'booking.max_rental_days' ORDER BY id DESC LIMIT 1"), 14, "old value")
-		eq(t, scalar[int](t, "SELECT new_value FROM settings_audit WHERE key = 'booking.max_rental_days' ORDER BY id DESC LIMIT 1"), 7, "new value")
+		eq(t, scalar[int](t, "SELECT old_value::int FROM settings_audit WHERE key = 'booking.max_rental_days' ORDER BY id DESC LIMIT 1"), 14, "old value")
+		eq(t, scalar[int](t, "SELECT new_value::int FROM settings_audit WHERE key = 'booking.max_rental_days' ORDER BY id DESC LIMIT 1"), 7, "new value")
 	})
 	t.Run("sending the current value records nothing", func(t *testing.T) {
 		before := auditRows(t)
@@ -128,7 +237,7 @@ func TestSettingsUpdate(t *testing.T) {
 	})
 	t.Run("changing back to the default is a change", func(t *testing.T) {
 		expectStatus(t, setSetting(t, token, map[string]any{"booking.max_rental_days": 30}), 200)
-		eq(t, scalar[int](t, "SELECT new_value FROM settings_audit WHERE key = 'booking.max_rental_days' ORDER BY id DESC LIMIT 1"), 30, "new value")
+		eq(t, scalar[int](t, "SELECT new_value::int FROM settings_audit WHERE key = 'booking.max_rental_days' ORDER BY id DESC LIMIT 1"), 30, "new value")
 	})
 	t.Run("the boundaries are allowed", func(t *testing.T) {
 		expectStatus(t, setSetting(t, token, map[string]any{
@@ -335,4 +444,21 @@ func TestSuperadminIsCreatedFromTheCLIOnly(t *testing.T) {
 	expectStatus(t, r, 201)
 	eq(t, scalar[string](t, "SELECT role FROM users WHERE email = 'sneaky@example.com'"), "customer", "registered role")
 	expectError(t, call(t, "GET", settingsPath, login(t, "sneaky@example.com"), nil), 403, "forbidden")
+}
+
+func settingAny(r response, key string) any {
+	for index := 0; index < r.length("data"); index++ {
+		if r.str("data", index, "key") == key {
+			return r.get("data", index, "value")
+		}
+	}
+	return nil
+}
+
+func jsonValue(value any) any {
+	if number, ok := value.(json.Number); ok {
+		converted, _ := number.Float64()
+		return converted
+	}
+	return value
 }

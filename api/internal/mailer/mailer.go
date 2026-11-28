@@ -143,3 +143,21 @@ func formatMessage(from string, message Message) []byte {
 	}
 	return []byte(strings.Join(headers, "\r\n") + "\r\n\r\n" + body + "\r\n")
 }
+
+type FooterSource func(ctx context.Context) string
+
+type footerSender struct {
+	inner  Sender
+	footer FooterSource
+}
+
+func WithFooter(inner Sender, footer FooterSource) Sender {
+	return footerSender{inner: inner, footer: footer}
+}
+
+func (s footerSender) Send(ctx context.Context, message Message) error {
+	if footer := s.footer(ctx); footer != "" {
+		message.Text += "\n-- \n" + footer + "\n"
+	}
+	return s.inner.Send(ctx, message)
+}

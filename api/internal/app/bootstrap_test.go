@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,7 +84,7 @@ func TestBootstrapCommand(t *testing.T) {
 		eq(t, settingValue(list, "booking.max_rental_days"), 30, "the defaults apply")
 	})
 
-	for _, name := range []string{"strict", "commission"} {
+	for _, name := range []string{"strict", "commission", "branded"} {
 		t.Run("applies the "+name+" profile, audited as the superadmin", func(t *testing.T) {
 			resetDefaults(t)
 			output, code := run("bootstrap-pass", "-superadmin-email", "owner@example.com", "-settings", profileFile(name))
@@ -102,7 +103,7 @@ func TestBootstrapCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			for key, value := range loaded.Settings {
-				eq(t, settingValue(list, key), int64(value), key)
+				eq(t, fmt.Sprint(settingAny(list, key)), fmt.Sprint(jsonValue(value)), key)
 			}
 		})
 	}

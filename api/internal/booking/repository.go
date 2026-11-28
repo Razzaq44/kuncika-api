@@ -103,6 +103,7 @@ type CreateParams struct {
 	End            time.Time
 	IdempotencyKey string
 	HoldMinutes    int
+	CodePrefix     string
 }
 
 type Repository struct {
@@ -210,7 +211,7 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		`INSERT INTO bookings (code, user_id, car_id, driver_id, rental_type, period, daily_rate, driver_daily_fee, hold_expires_at)
 		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10))
 		 RETURNING id`,
-		newCode(), params.UserID, carID, driverID, params.RentalType,
+		newCode(codePrefixFor(params)), params.UserID, carID, driverID, params.RentalType,
 		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutesFor(params)).Scan(&bookingID)
 	if err != nil {
 		return Booking{}, false, mapExclusionError(err)
@@ -462,7 +463,7 @@ func driverVisible(status string) bool {
 	return false
 }
 
-func newCode() string {
+func newCode(prefix string) string {
 	raw := make([]byte, codeLength)
 	if _, err := rand.Read(raw); err != nil {
 		panic(err)
@@ -470,7 +471,7 @@ func newCode() string {
 	for i, value := range raw {
 		raw[i] = codeAlphabet[int(value)%len(codeAlphabet)]
 	}
-	return "RC-" + todayWIB().Format("20060102") + "-" + string(raw)
+	return prefix + "-" + todayWIB().Format("20060102") + "-" + string(raw)
 }
 
 func periodAt(startParam, endParam int) string {
@@ -512,4 +513,11 @@ func holdMinutesFor(params CreateParams) int {
 		return holdMinutes
 	}
 	return params.HoldMinutes
+}
+
+func codePrefixFor(params CreateParams) string {
+	if params.CodePrefix == "" {
+		return defaultCodePrefix
+	}
+	return params.CodePrefix
 }

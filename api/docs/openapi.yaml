@@ -798,8 +798,9 @@ paths:
       tags: [Settings]
       summary: Change one or more settings
       description: |
-        Applies all given values together or none. A value outside its `min` to `max`, an unknown key, or a combination
-        the rules do not allow (`refund.partial_percent` above `refund.full_percent`) answers `400` and changes nothing.
+        Applies all given values together or none. A value of the wrong type (a number for text, text or a fraction for an
+        integer), outside its `min` to `max`, longer than `max_length` or not matching `pattern`, an unknown key, or a
+        combination the rules do not allow (`refund.partial_percent` above `refund.full_percent`) answers `400` and changes nothing.
         Every change is recorded with the superadmin who made it and the old and new value; sending a value a setting
         already has changes nothing and records nothing. New values apply to the next request.
       x-permission: settings.manage
@@ -1465,13 +1466,16 @@ components:
         needs_review: {type: integer}
     Setting:
       type: object
-      required: [key, value, default, min, max, description]
+      required: [key, type, value, default, description]
       properties:
         key: {type: string, example: booking.max_rental_days}
-        value: {type: integer}
-        default: {type: integer}
+        type: {type: string, enum: [integer, text], description: "The kind of value. An integer has `min` and `max`; text has `max_length` and `pattern`."}
+        value: {oneOf: [{type: integer}, {type: string}]}
+        default: {oneOf: [{type: integer}, {type: string}]}
         min: {type: integer}
         max: {type: integer}
+        max_length: {type: integer, description: "Characters, not bytes."}
+        pattern: {type: string, description: A regular expression the whole text must match.}
         description: {type: string}
     SettingListResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Setting'}}}}
     UpdateSettingsRequest:
@@ -1481,8 +1485,8 @@ components:
         values:
           type: object
           minProperties: 1
-          additionalProperties: {type: integer}
-          example: {booking.max_rental_days: 14}
+          additionalProperties: {oneOf: [{type: integer}, {type: string}]}
+          example: {booking.max_rental_days: 14, booking.code_prefix: ACME}
     CommissionSummary:
       type: object
       required: [from, to, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries]

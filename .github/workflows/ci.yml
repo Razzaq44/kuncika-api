@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [commission, strict]
+        profile: [commission, strict, branded]
     services:
       postgres:
         image: postgres:16-alpine

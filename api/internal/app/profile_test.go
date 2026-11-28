@@ -14,7 +14,7 @@ import (
 
 type profile struct {
 	Description string         `json:"description"`
-	Settings    map[string]int `json:"settings"`
+	Settings    map[string]any `json:"settings"`
 }
 
 var (
@@ -125,11 +125,14 @@ func TestTheActiveProfileIsInForce(t *testing.T) {
 	expectStatus(t, list, 200)
 	for index := 0; index < list.length("data"); index++ {
 		key := list.str("data", index, "key")
-		want := list.num("data", index, "default")
+		want := list.get("data", index, "default")
 		if override, set := activeProfile.Settings[key]; set {
-			want = int64(override)
+			want = override
 		}
-		eq(t, list.num("data", index, "value"), want, activeProfileName+" profile, "+key)
+		if number, ok := want.(json.Number); ok {
+			want, _ = number.Float64()
+		}
+		eq(t, fmt.Sprint(list.get("data", index, "value")), fmt.Sprint(want), activeProfileName+" profile, "+key)
 	}
 	t.Logf("profile %q is active", activeProfileName)
 }
@@ -156,6 +159,7 @@ func loadProfileFrom(dir, name string) (profile, error) {
 	var loaded profile
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
 	if err := decoder.Decode(&loaded); err != nil {
 		return profile{}, fmt.Errorf("profile %s: %w", name, err)
 	}
@@ -163,39 +167,16 @@ func loadProfileFrom(dir, name string) (profile, error) {
 }
 
 func checkProfile(name string, loaded profile) error {
-	values := map[string]int{}
-	for _, definition := range settings.Definitions() {
-		values[definition.Key] = definition.Default
-	}
-	for key, value := range loaded.Settings {
-		definition, known := findDefinition(key)
-		if !known {
-			return fmt.Errorf("profile %s: unknown setting %q", name, key)
-		}
-		if value < definition.Min || value > definition.Max {
-			return fmt.Errorf("profile %s: %s = %d is outside %d to %d", name, key, value, definition.Min, definition.Max)
-		}
-		values[key] = value
-	}
-	if values[settings.KeyPartialRefundPercent] > values[settings.KeyFullRefundPercent] {
-		return fmt.Errorf("profile %s: the partial refund percent exceeds the full refund percent", name)
+	if problems := settings.Validate(loaded.Settings); len(problems) > 0 {
+		return fmt.Errorf("profile %s: %v", name, problems)
 	}
 	return nil
-}
-
-func findDefinition(key string) (settings.Definition, bool) {
-	for _, definition := range settings.Definitions() {
-		if definition.Key == key {
-			return definition, true
-		}
-	}
-	return settings.Definition{}, false
 }
 
 func applyProfile(t *testing.T) {
 	t.Helper()
 	for key, value := range activeProfile.Settings {
-		mustExec(t, "INSERT INTO settings (key, value) VALUES ($1, $2)", key, value)
+		mustExec(t, "INSERT INTO settings (key, value) VALUES ($1, $2)", key, fmt.Sprint(value))
 	}
 }
 

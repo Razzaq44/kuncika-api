@@ -1,0 +1,7 @@
+{
+  "description": "A partner with its own booking code prefix and an email footer; the rules stay at their defaults",
+  "settings": {
+    "booking.code_prefix": "ACM",
+    "email.footer": "Acme Rentals - Jl. Merdeka 1, Jakarta"
+  }
+}

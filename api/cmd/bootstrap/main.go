@@ -18,7 +18,7 @@ import (
 
 type profile struct {
 	Description string         `json:"description"`
-	Settings    map[string]int `json:"settings"`
+	Settings    map[string]any `json:"settings"`
 }
 
 func main() {
@@ -34,7 +34,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	var values map[string]int
+	var values map[string]any
 	if *settingsPath != "" {
 		var err error
 		if values, err = readSettings(*settingsPath); err != nil {
@@ -67,11 +67,11 @@ func main() {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		fmt.Printf("setting %s = %d\n", key, values[key])
+		fmt.Printf("setting %s = %v\n", key, values[key])
 	}
 }
 
-func readSettings(path string) (map[string]int, error) {
+func readSettings(path string) (map[string]any, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -81,6 +81,7 @@ func readSettings(path string) (map[string]int, error) {
 	var loaded profile
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
 	if err := decoder.Decode(&loaded); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}

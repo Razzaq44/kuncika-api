@@ -20,6 +20,7 @@ const (
 	fullRefundPercent       = 100
 	releaseTimeout          = 15 * time.Second
 	idempotencyRetention    = 24 * time.Hour
+	defaultCodePrefix       = "RC"
 )
 
 type CreateInput struct {
@@ -110,6 +111,7 @@ func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey strin
 		End:            end,
 		IdempotencyKey: idempotencyKey,
 		HoldMinutes:    rules.HoldMinutes,
+		CodePrefix:     rules.CodePrefix,
 	})
 	return created, replayed, mapError(err)
 }
@@ -210,6 +212,7 @@ type Rules struct {
 	FullRefundMinDays    int
 	FullRefundPercent    int
 	PartialRefundPercent int
+	CodePrefix           string
 }
 
 func DefaultRules() Rules {
@@ -219,6 +222,7 @@ func DefaultRules() Rules {
 		FullRefundMinDays:    fullRefundMinDaysBefore,
 		FullRefundPercent:    fullRefundPercent,
 		PartialRefundPercent: partialRefundPercent,
+		CodePrefix:           defaultCodePrefix,
 	}
 }
 

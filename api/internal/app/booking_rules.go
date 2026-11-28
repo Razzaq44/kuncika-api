@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"log"
 
 	"go-rent/api/internal/booking"
 	"go-rent/api/internal/commission"
+	"go-rent/api/internal/mailer"
 	"go-rent/api/internal/settings"
 )
 
@@ -18,11 +20,12 @@ func (b bookingRules) BookingRules(ctx context.Context) (booking.Rules, error) {
 		return booking.Rules{}, err
 	}
 	return booking.Rules{
-		MaxRentalDays:        values[settings.KeyMaxRentalDays],
-		HoldMinutes:          values[settings.KeyHoldMinutes],
-		FullRefundMinDays:    values[settings.KeyFullRefundMinDays],
-		FullRefundPercent:    values[settings.KeyFullRefundPercent],
-		PartialRefundPercent: values[settings.KeyPartialRefundPercent],
+		MaxRentalDays:        values.Int(settings.KeyMaxRentalDays),
+		HoldMinutes:          values.Int(settings.KeyHoldMinutes),
+		FullRefundMinDays:    values.Int(settings.KeyFullRefundMinDays),
+		FullRefundPercent:    values.Int(settings.KeyFullRefundPercent),
+		PartialRefundPercent: values.Int(settings.KeyPartialRefundPercent),
+		CodePrefix:           values.Text(settings.KeyCodePrefix),
 	}, nil
 }
 
@@ -36,7 +39,18 @@ func (c commissionRules) CommissionRule(ctx context.Context) (commission.Rule, e
 		return commission.Rule{}, err
 	}
 	return commission.Rule{
-		RateBps: values[settings.KeyCommissionRateBps],
-		FlatFee: int64(values[settings.KeyCommissionFlatFee]),
+		RateBps: values.Int(settings.KeyCommissionRateBps),
+		FlatFee: int64(values.Int(settings.KeyCommissionFlatFee)),
 	}, nil
+}
+
+func emailFooter(service *settings.Service) mailer.FooterSource {
+	return func(ctx context.Context) string {
+		values, err := service.Values(ctx)
+		if err != nil {
+			log.Printf("email footer: %v", err)
+			return ""
+		}
+		return values.Text(settings.KeyEmailFooter)
+	}
 }

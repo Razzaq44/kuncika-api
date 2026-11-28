@@ -28,7 +28,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) Effective(ctx context.Context) (map[string]int, error) {
+func (r *Repository) Effective(ctx context.Context) (Values, error) {
 	overrides, err := readOverrides(ctx, r.db)
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ func (r *Repository) Effective(ctx context.Context) (map[string]int, error) {
 	return effective(overrides), nil
 }
 
-func (r *Repository) Update(ctx context.Context, actorID int64, changes map[string]int) (map[string]int, error) {
+func (r *Repository) Update(ctx context.Context, actorID int64, changes Values) (Values, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -68,13 +68,13 @@ func (r *Repository) Update(ctx context.Context, actorID int64, changes map[stri
 		_, err := tx.Exec(ctx,
 			`INSERT INTO settings (key, value, updated_by) VALUES ($1, $2, $3)
 			 ON CONFLICT (key) DO UPDATE SET value = $2, updated_by = $3, updated_at = now()`,
-			key, changes[key], actorID)
+			key, encode(changes[key]), actorID)
 		if err != nil {
 			return nil, err
 		}
 		_, err = tx.Exec(ctx,
 			`INSERT INTO settings_audit (key, old_value, new_value, changed_by) VALUES ($1, $2, $3, $4)`,
-			key, current[key], changes[key], actorID)
+			key, encode(current[key]), encode(changes[key]), actorID)
 		if err != nil {
 			return nil, err
 		}
@@ -82,21 +82,24 @@ func (r *Repository) Update(ctx context.Context, actorID int64, changes map[stri
 	return next, tx.Commit(ctx)
 }
 
-func readOverrides(ctx context.Context, db queryer) (map[string]int, error) {
+func readOverrides(ctx context.Context, db queryer) (Values, error) {
 	rows, err := db.Query(ctx, `SELECT key, value FROM settings`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	overrides := map[string]int{}
+	overrides := Values{}
 	for rows.Next() {
-		var key string
-		var value int
-		if err := rows.Scan(&key, &value); err != nil {
+		var key, stored string
+		if err := rows.Scan(&key, &stored); err != nil {
 			return nil, err
 		}
-		overrides[key] = value
+		if definition, known := definitionOf(key); known {
+			if value, ok := decode(definition, stored); ok {
+				overrides[key] = value
+			}
+		}
 	}
 	return overrides, rows.Err()
 }

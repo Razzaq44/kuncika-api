@@ -101,7 +101,7 @@ func TestNewCode(t *testing.T) {
 	pattern := regexp.MustCompile(`^RC-\d{8}-[A-HJ-NP-Z2-9]{6}$`)
 	seen := map[string]bool{}
 	for range 2000 {
-		code := newCode()
+		code := newCode("RC")
 		if !pattern.MatchString(code) {
 			t.Fatalf("wrong code format: %s", code)
 		}
@@ -116,5 +116,25 @@ func TestPeriodAt(t *testing.T) {
 	want := "daterange($2::date, $3::date, '[)')"
 	if got := periodAt(2, 3); got != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestNewCodeUsesThePrefix(t *testing.T) {
+	for _, prefix := range []string{"AB", "ACME", "X9", "ABCDEF"} {
+		if code := newCode(prefix); !regexp.MustCompile(`^` + prefix + `-\d{8}-[A-HJ-NP-Z2-9]{6}$`).MatchString(code) {
+			t.Errorf("wrong code for prefix %s: %s", prefix, code)
+		}
+	}
+}
+
+func TestCodePrefixFallsBackToTheDefault(t *testing.T) {
+	if got := codePrefixFor(CreateParams{}); got != "RC" {
+		t.Errorf("got %q, want RC", got)
+	}
+	if got := codePrefixFor(CreateParams{CodePrefix: "ACME"}); got != "ACME" {
+		t.Errorf("got %q, want ACME", got)
+	}
+	if got := DefaultRules().CodePrefix; got != "RC" {
+		t.Errorf("the default rules use %q, want RC", got)
 	}
 }

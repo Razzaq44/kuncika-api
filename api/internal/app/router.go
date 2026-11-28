@@ -59,6 +59,8 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	public := router.Group("/api/v1")
 	authRepository := auth.NewRepository(pool)
 	authed := public.Group("", platform.Auth(config.JWTSecret, authRepository.ResolveUser))
+	settingsService := settings.NewService(settings.NewRepository(pool))
+	sender = mailer.WithFooter(sender, emailFooter(settingsService))
 
 	authLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitAuthPerMinute, time.Minute), platform.KeyByIP)
 	accountLimit := platform.RateLimit(platform.NewRateLimiter(config.RateLimitAuthPerMinute, time.Minute), platform.KeyByUser)
@@ -70,7 +72,6 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	car.NewHandler(car.NewService(car.NewRepository(pool))).RegisterRoutes(public)
 	notifier := notify.New(pool, sender)
 	midtrans := payment.NewMidtransClient(config.MidtransBaseURL, config.MidtransAPIURL, config.MidtransServerKey)
-	settingsService := settings.NewService(settings.NewRepository(pool))
 	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey).
 		WithNotifier(notifier).WithCommission(commissionRules{settings: settingsService})
 	payment.NewHandler(paymentService).RegisterRoutes(public, authed, writeLimit)
