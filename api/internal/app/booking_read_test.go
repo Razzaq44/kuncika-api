@@ -147,3 +147,30 @@ func TestBookingDetailVisibility(t *testing.T) {
 		}
 	})
 }
+
+func TestBookingsCarThumbnail(t *testing.T) {
+	reset(t)
+	owner, token := newUser(t, "budi@example.com", "customer")
+	withPhoto := newCar(t, "with-photo", 300000, 0)
+	without := newCar(t, "without-photo", 300000, 0)
+	mustExec(t, "INSERT INTO car_photos (car_id, url, position) VALUES ($1, 'https://img.example/second.jpg', 1), ($1, 'https://img.example/first.jpg', 0)", withPhoto)
+	first := insertBooking(t, owner, withPhoto, 10, 12, "confirmed")
+	second := insertBooking(t, owner, without, 20, 22, "confirmed")
+
+	list := call(t, "GET", "/bookings", token, nil)
+	expectStatus(t, list, 200)
+	thumbs := map[string]any{}
+	for index := range list.get("data").([]any) {
+		thumbs[list.str("data", index, "car", "slug")] = list.get("data", index, "car", "thumbnail_url")
+	}
+	eq(t, thumbs["with-photo"], any("https://img.example/first.jpg"), "the first photo by position")
+	if thumbs["without-photo"] != nil {
+		t.Fatalf("a car without a photo has a null thumbnail, got %v", thumbs["without-photo"])
+	}
+
+	detail := call(t, "GET", "/bookings/"+publicOf("bookings", first), token, nil)
+	eq(t, detail.str("data", "car", "thumbnail_url"), "https://img.example/first.jpg", "detail")
+	if call(t, "GET", "/bookings/"+publicOf("bookings", second), token, nil).get("data", "car", "thumbnail_url") != nil {
+		t.Fatal("detail of a car without a photo has a null thumbnail")
+	}
+}

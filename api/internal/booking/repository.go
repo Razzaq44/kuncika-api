@@ -63,9 +63,10 @@ type PromotionBrief struct {
 }
 
 type CarBrief struct {
-	Slug  string `json:"slug"`
-	Brand string `json:"brand"`
-	Model string `json:"model"`
+	Slug         string  `json:"slug"`
+	Brand        string  `json:"brand"`
+	Model        string  `json:"model"`
+	ThumbnailURL *string `json:"thumbnail_url"`
 }
 
 type DriverBrief struct {
@@ -132,6 +133,8 @@ type bookingRow struct {
 	promoName *string
 	promoCode *string
 }
+
+const carThumbnail = `(SELECT cp.url FROM car_photos cp WHERE cp.car_id = c.id ORDER BY cp.position, cp.id LIMIT 1)`
 
 const bookingColumns = `b.id, b.public_id::text, b.code, b.status,
 	(SELECT public_id::text FROM cars WHERE id = b.car_id),
@@ -267,7 +270,7 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 
 func (r *Repository) ListForUser(ctx context.Context, userID int64, status *string, limit, offset int) ([]ListItem, int, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, count(*) OVER()
+		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, `+carThumbnail+`, count(*) OVER()
 		 FROM bookings b JOIN cars c ON c.id = b.car_id
 		 WHERE b.user_id = $1 AND ($2::text IS NULL OR b.status = $2)
 		 ORDER BY b.created_at DESC, b.id DESC
@@ -282,7 +285,7 @@ func (r *Repository) ListForUser(ctx context.Context, userID int64, status *stri
 	for rows.Next() {
 		var row bookingRow
 		var item ListItem
-		dests := append(row.dests(), &item.Car.Slug, &item.Car.Brand, &item.Car.Model, &total)
+		dests := append(row.dests(), &item.Car.Slug, &item.Car.Brand, &item.Car.Model, &item.Car.ThumbnailURL, &total)
 		if err := rows.Scan(dests...); err != nil {
 			return nil, 0, err
 		}
@@ -304,9 +307,9 @@ func (r *Repository) FindForUser(ctx context.Context, publicID string, userID in
 	var row bookingRow
 	var detail Detail
 	var driverName, driverPhone *string
-	dests := append(row.dests(), &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &driverName, &driverPhone)
+	dests := append(row.dests(), &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &detail.Car.ThumbnailURL, &driverName, &driverPhone)
 	err := r.db.QueryRow(ctx,
-		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, d.full_name, d.phone
+		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, `+carThumbnail+`, d.full_name, d.phone
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
 		 LEFT JOIN drivers d ON d.id = b.driver_id

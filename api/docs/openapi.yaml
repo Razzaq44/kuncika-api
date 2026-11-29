@@ -1330,11 +1330,12 @@ components:
     BookingResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Booking'}}}
     CarBrief:
       type: object
-      required: [slug, brand, model]
+      required: [slug, brand, model, thumbnail_url]
       properties:
         slug: {type: string}
         brand: {type: string}
         model: {type: string}
+        thumbnail_url: {type: string, nullable: true, description: "The car's first photo, or null when it has none."}
     BookingListItem:
       allOf:
         - $ref: '#/components/schemas/Booking'

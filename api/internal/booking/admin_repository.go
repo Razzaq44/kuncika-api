@@ -139,7 +139,7 @@ func (r *Repository) AdminList(ctx context.Context, filter AdminListFilter) ([]A
 	args := []any{filter.Status, filter.CarID, filter.From, filter.To, filter.Query, filter.Review}
 
 	rows, err := r.db.Query(ctx,
-		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, u.public_id::text, u.full_name, u.email, u.phone,
+		`SELECT `+bookingColumns+`, c.slug, c.brand, c.model, `+carThumbnail+`, u.public_id::text, u.full_name, u.email, u.phone,
 		        (SELECT p.status FROM payments p WHERE p.booking_id = b.id ORDER BY p.id DESC LIMIT 1),
 		        `+needsReviewCondition+`, count(*) OVER()
 		 FROM bookings b
@@ -159,7 +159,7 @@ func (r *Repository) AdminList(ctx context.Context, filter AdminListFilter) ([]A
 	for rows.Next() {
 		var row bookingRow
 		var item AdminListItem
-		dests := append(row.dests(), &item.Car.Slug, &item.Car.Brand, &item.Car.Model,
+		dests := append(row.dests(), &item.Car.Slug, &item.Car.Brand, &item.Car.Model, &item.Car.ThumbnailURL,
 			&item.Customer.ID, &item.Customer.FullName, &item.Customer.Email, &item.Customer.Phone,
 			&item.PaymentStatus, &item.NeedsReview, &total)
 		if err := rows.Scan(dests...); err != nil {
@@ -184,12 +184,12 @@ func (r *Repository) AdminFind(ctx context.Context, publicID string) (AdminDetai
 	var driver DriverFull
 	var driverID, driverName, driverPhone *string
 	dests := append(row.dests(), &detail.LateFee, &detail.CancelReason, &detail.CancelledBy, &detail.CancelledAt,
-		&detail.NeedsReview, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model,
+		&detail.NeedsReview, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &detail.Car.ThumbnailURL,
 		&detail.Customer.ID, &detail.Customer.FullName, &detail.Customer.Email, &detail.Customer.Phone,
 		&driverID, &driverName, &driverPhone)
 	err := r.db.QueryRow(ctx,
 		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`,
-		        c.slug, c.brand, c.model, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone
+		        c.slug, c.brand, c.model, `+carThumbnail+`, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
 		 JOIN users u ON u.id = b.user_id
