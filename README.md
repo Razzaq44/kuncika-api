@@ -76,7 +76,6 @@ api/
   cmd/migrate        up / down for api/migrations
   cmd/createuser     create an admin, management or superadmin user
   cmd/bootstrap      first-run setup of a partner: the superadmin and its initial settings
-web/                 customer storefront: Next.js, React, TypeScript (see "The storefront")
 scripts/provision.sh   set up one standalone partner deployment on a server
 scripts/upgrade.sh     move a provisioned partner to a new version, with a backup and a rollback
 scripts/backup.sh      dump a partner's database and keep the newest backups
@@ -182,38 +181,11 @@ The `provision` CI job exercises all of this on real Docker: repeated backups wi
 
 ## The storefront
 
-`web/` is the customer storefront, built with Next.js (App Router) so search engines and link previews get real HTML:
-browse and filter cars, pick dates, book, pay through Midtrans, and manage bookings and the account. The back office and
-the superadmin screens are not built yet. The look is written down in `DESIGN.md` (Corporate Functional) and every value in
-the CSS comes from it.
+The customer storefront lives in its own repository, [go-rent-web](https://github.com/Razzaq44/go-rent-web) (Next.js, TypeScript). This repository holds the API only.
 
-```bash
-cd web
-npm ci
-npm run dev        # http://localhost:3000, proxies /api to API_URL (default http://localhost:8080)
-npm test           # Vitest + Testing Library against a stubbed fetch
-npm run build      # type-check, then the production build (no API needed)
-npm run api:types  # regenerate src/api/schema.d.ts from api/docs/openapi.yaml
-```
+The two meet at the contract: `api/docs/openapi.yaml`. The storefront generates its TypeScript types from it, pins the API version it was built against in a file called `.api-version`, and fails its CI when the committed types differ from what that version produces. So a change to the API contract should be tagged or committed first, and then `.api-version` in the storefront moved to it.
 
-- **What is server-rendered.** The catalog (`/`) and each car (`/cars/<slug>`) are rendered on the server from the API, so
-  the HTML already holds the cars, the title, the description, Open Graph tags, a canonical link and `schema.org/Product`
-  data. An unknown car answers a real 404. `/sitemap.xml` lists every car and `/robots.txt` keeps the account, booking and
-  sign-in pages out of the index. A filtered catalog (`?category=...`) is `noindex` so filter combinations are not indexed.
-  Sign-in, bookings and the account are client pages: they need the customer's token, which the server never sees.
-- **Configuration is read at run time**, so one image serves every partner: `API_URL` (where the server reaches the API,
-  default `http://localhost:8080`), `SITE_URL` (the public address, used in canonical links and the sitemap) and
-  `BRAND_NAME` (the name in the header and titles, default "Car rental"). The browser always calls `/api/...` on the same
-  origin; Next forwards it to the API, so no CORS setup is needed. The destination of that forward is fixed when the
-  image is built (`--build-arg API_URL=...`, default `http://api:8080`, the service name in the compose files).
-- **Types come from the contract.** `src/api/schema.d.ts` is generated from `openapi.yaml`; CI regenerates it and fails
-  when the committed file differs, so the client cannot drift from the API.
-- **Sessions.** The access token stays in memory. The single-use refresh token is kept in `localStorage` so a reload
-  keeps the customer signed in; the cost is that a script injected into the page could read it. Serve the app with a strict
-  `Content-Security-Policy` and no third-party scripts. A refresh that fails with 429, a server error or no network keeps
-  the session; only a rejected token ends it.
-- Bookings need a verified email, so the booking panel and the account page say so and can resend the link.
-- `docker compose up` in the repository root also starts the storefront on http://localhost:3000.
+The storefront reads these API features: the car catalog and availability, accounts and bookings, payments, and the partner's promotion banner at `GET /storefront` (set with the `storefront.banner_*` settings below). To run both locally, clone the two repositories side by side (`go-rent` and `go-rent-web`) and start this API on port 8080.
 
 ## Tests
 
@@ -246,4 +218,4 @@ Supabase servers. Notable properties:
 - **Rate limiting is in memory** and per instance; behind several instances use a shared store.
 - **Utilisation reports scan per day,** which is fine for dozens of cars; a large fleet needs an index or summary table.
 - **Docker and CI files are untested here.** The Dockerfile, `docker-compose.yml` and the GitHub Actions workflow (which also runs `-race` and `govulncheck`) were written and YAML-checked but never run on this machine.
-- The back office and superadmin frontends are not built; only the customer storefront exists in `web/`. `provision.sh`, `upgrade.sh` and the release workflow do not deploy it yet: a partner gets the API only, and the storefront image is built from `web/Dockerfile` (CI checks that it builds). It has no end-to-end browser test: the component and page tests run against a stubbed API.
+- The back office and superadmin frontends are not built; the customer storefront is in the separate `go-rent-web` repository. `provision.sh`, `upgrade.sh` and this repository's release workflow do not deploy the storefront yet: a partner gets the API only.

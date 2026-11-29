@@ -1,9 +1,4 @@
 .env
 .dev/
 /api/bin/
-/web/node_modules/
-/web/dist/
-/web/*.tsbuildinfo
 /.claude/
-/web/.next/
-/web/next-env.d.ts

@@ -39,16 +39,5 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  web:
-    build: ./web
-    ports:
-      - "3000:3000"
-    environment:
-      API_URL: http://api:8080
-      SITE_URL: ${SITE_URL:-http://localhost:3000}
-      BRAND_NAME: ${BRAND_NAME:-}
-    depends_on:
-      - api
-
 volumes:
   dbdata:
