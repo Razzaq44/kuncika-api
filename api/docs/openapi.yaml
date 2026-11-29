@@ -58,6 +58,17 @@ paths:
       responses:
         '200': {description: Cars, content: {application/json: {schema: {$ref: '#/components/schemas/CarListResponse'}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
+  /storefront:
+    get:
+      tags: [Catalog]
+      summary: Storefront content set by the partner
+      description: |
+        Today this is the promotion banner. `banner` is `null` unless the superadmin has set a headline
+        (`storefront.banner_title`); then it carries the headline, the text, and an optional button (`link` is a path on
+        the site that starts with a single `/`, or an `https` address; `link_label` may be empty).
+      security: []
+      responses:
+        '200': {description: Storefront content, content: {application/json: {schema: {$ref: '#/components/schemas/StorefrontResponse'}}}}
   /cars/{slug}:
     get:
       tags: [Catalog]
@@ -1166,6 +1177,25 @@ components:
           properties:
             description: {type: string, nullable: true}
             photos: {type: array, items: {$ref: '#/components/schemas/PublicPhoto'}}
+    Banner:
+      type: object
+      required: [title, text, link, link_label]
+      properties:
+        title: {type: string, maxLength: 80}
+        text: {type: string, maxLength: 200}
+        link: {type: string, maxLength: 200}
+        link_label: {type: string, maxLength: 40}
+    StorefrontResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [banner]
+          properties:
+            banner:
+              nullable: true
+              allOf: [{$ref: '#/components/schemas/Banner'}]
     CarListResponse:
       type: object
       required: [data, meta]

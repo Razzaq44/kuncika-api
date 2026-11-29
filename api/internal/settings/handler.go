@@ -21,6 +21,19 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.Handler
 	authed.PUT("/settings", platform.Require("settings.manage"), writeLimit, h.update)
 }
 
+func (h *Handler) RegisterPublicRoutes(public *gin.RouterGroup) {
+	public.GET("/storefront", h.storefront)
+}
+
+func (h *Handler) storefront(c *gin.Context) {
+	banner, err := h.service.Banner(c.Request.Context())
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	platform.OK(c, http.StatusOK, gin.H{"banner": banner})
+}
+
 func (h *Handler) list(c *gin.Context) {
 	list, err := h.service.List(c.Request.Context())
 	if err != nil {

@@ -21,6 +21,10 @@ const (
 	KeyCommissionFlatFee    = "commission.flat_fee"
 	KeyCommissionDueDays    = "commission.due_days"
 	KeyEmailFooter          = "email.footer"
+	KeyBannerTitle          = "storefront.banner_title"
+	KeyBannerText           = "storefront.banner_text"
+	KeyBannerLink           = "storefront.banner_link"
+	KeyBannerLinkLabel      = "storefront.banner_link_label"
 )
 
 const (
@@ -64,6 +68,10 @@ var definitions = []Definition{
 	integer(KeyCommissionFlatFee, 0, 0, 1000000000, "Flat platform commission added to each payment received, in rupiah; the commission never exceeds the payment"),
 	integer(KeyCommissionDueDays, 14, 0, 365, "Days after a commission statement is issued that it falls due; 0 means due on the day it is issued"),
 	text(KeyEmailFooter, "", 200, `^[^\x00-\x1f\x7f]*$`, "One line added at the end of every email the API sends, such as the partner's name and address; empty adds nothing"),
+	text(KeyBannerTitle, "", 80, `^[^\x00-\x1f\x7f]*$`, "Headline of the promotion banner on the storefront; empty hides the banner"),
+	text(KeyBannerText, "", 200, `^[^\x00-\x1f\x7f]*$`, "One or two sentences under the banner headline"),
+	text(KeyBannerLink, "", 200, `^(/([^/\s][^\s]*)?|https://[^\s]+)?$`, "Where the banner button goes: a path on this site such as /?category=suv, or an https address; empty shows no button"),
+	text(KeyBannerLinkLabel, "", 40, `^[^\x00-\x1f\x7f]*$`, "Words on the banner button; empty uses a neutral label"),
 }
 
 func (v Values) Int(key string) int {
