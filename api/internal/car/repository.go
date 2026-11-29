@@ -48,6 +48,7 @@ type ListFilter struct {
 	Transmission *string
 	SeatsMin     *int
 	PriceMax     *int64
+	PriceMin     *int64
 	From         *time.Time
 	To           *time.Time
 	OrderBy      string
@@ -71,14 +72,15 @@ const listWhere = `c.status = 'active'
 	AND ($2::text IS NULL OR c.transmission = $2)
 	AND ($3::int IS NULL OR c.seats >= $3)
 	AND ($4::bigint IS NULL OR c.daily_rate <= $4)
-	AND ($5::date IS NULL OR (
+	AND ($5::bigint IS NULL OR c.daily_rate >= $5)
+	AND ($6::date IS NULL OR (
 	    NOT EXISTS (
 	        SELECT 1 FROM bookings b
-	        WHERE b.car_id = c.id AND b.period && daterange($5::date, $6::date, '[)')
+	        WHERE b.car_id = c.id AND b.period && daterange($6::date, $7::date, '[)')
 	          AND ` + blockingBookings + `)
 	    AND NOT EXISTS (
 	        SELECT 1 FROM maintenance_blocks m
-	        WHERE m.car_id = c.id AND m.period && daterange($5::date, $6::date, '[)'))))`
+	        WHERE m.car_id = c.id AND m.period && daterange($6::date, $7::date, '[)'))))`
 
 func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
@@ -90,8 +92,8 @@ func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, in
 		 FROM cars c
 		 WHERE `+listWhere+`
 		 ORDER BY `+filter.OrderBy+`
-		 LIMIT $7 OFFSET $8`,
-		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax,
+		 LIMIT $8 OFFSET $9`,
+		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
 		filter.From, filter.To, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, 0, err
@@ -194,7 +196,7 @@ func (r *Repository) countList(ctx context.Context, filter ListFilter) (int, err
 	var total int
 	err := r.db.QueryRow(ctx,
 		`SELECT count(*) FROM cars c WHERE `+listWhere,
-		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax,
+		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
 		filter.From, filter.To).Scan(&total)
 	return total, err
 }

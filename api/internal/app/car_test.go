@@ -56,6 +56,9 @@ func TestCarListFilters(t *testing.T) {
 		{"at least 8 seats is empty", "?seats_min=8", nil},
 		{"a maximum price equal to the rate is included", "?price_max=250000&sort=price_asc", []string{"city-manual", "city-auto"}},
 		{"maximum price below all cars", "?price_max=1000", nil},
+		{"a minimum price equal to the rate is included", "?price_min=350000&sort=price_asc", []string{"mpv-manual", "suv-auto"}},
+		{"minimum price above all cars", "?price_min=900000", nil},
+		{"a price range keeps both ends", "?price_min=250000&price_max=350000&sort=price_asc", []string{"city-auto", "mpv-manual"}},
 		{"combined filters", "?category=city&transmission=automatic", []string{"city-auto"}},
 		{"price ascending", "?sort=price_asc", []string{"city-manual", "city-auto", "mpv-manual", "suv-auto"}},
 		{"price descending", "?sort=price_desc", []string{"suv-auto", "mpv-manual", "city-auto", "city-manual"}},
@@ -69,7 +72,7 @@ func TestCarListFilters(t *testing.T) {
 	}
 
 	invalid := []string{
-		"?category=tank", "?transmission=cvt", "?seats_min=0", "?seats_min=abc", "?price_max=-5",
+		"?category=tank", "?transmission=cvt", "?seats_min=0", "?seats_min=abc", "?price_max=-5", "?price_min=-5", "?price_min=abc",
 		"?sort=random", "?page=0", "?per_page=0", "?per_page=101", "?page=abc",
 		"?from=2027-01-01", "?to=2027-01-05", "?from=not-a-date&to=2027-01-05",
 		"?from=2027-01-05&to=2027-01-05", "?from=2027-01-06&to=2027-01-05", "?from=2027-13-01&to=2027-14-01",

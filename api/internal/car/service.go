@@ -17,6 +17,7 @@ type ListQuery struct {
 	Transmission *string `form:"transmission" binding:"omitempty,oneof=manual automatic"`
 	SeatsMin     *int    `form:"seats_min" binding:"omitempty,gt=0"`
 	PriceMax     *int64  `form:"price_max" binding:"omitempty,gt=0"`
+	PriceMin     *int64  `form:"price_min" binding:"omitempty,gt=0"`
 	From         string  `form:"from" binding:"omitempty,datetime=2006-01-02"`
 	To           string  `form:"to" binding:"omitempty,datetime=2006-01-02"`
 	Sort         string  `form:"sort,default=newest" binding:"oneof=newest price_asc price_desc"`
@@ -54,6 +55,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) ([]Summary, int, er
 		Transmission: query.Transmission,
 		SeatsMin:     query.SeatsMin,
 		PriceMax:     query.PriceMax,
+		PriceMin:     query.PriceMin,
 		OrderBy:      orderByColumns[query.Sort],
 		Limit:        query.PerPage,
 		Offset:       (query.Page - 1) * query.PerPage,
