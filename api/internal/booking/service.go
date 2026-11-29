@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"go-rent/api/internal/platform"
+	"go-rent/api/internal/promotion"
 )
 
 const (
@@ -24,10 +26,11 @@ const (
 )
 
 type CreateInput struct {
-	CarID      string `json:"car_id" binding:"required"`
-	RentalType string `json:"rental_type" binding:"required,oneof=self_drive with_driver"`
-	StartDate  string `json:"start_date" binding:"required,datetime=2006-01-02"`
-	EndDate    string `json:"end_date" binding:"required,datetime=2006-01-02"`
+	CarID       string `json:"car_id" binding:"required"`
+	RentalType  string `json:"rental_type" binding:"required,oneof=self_drive with_driver"`
+	StartDate   string `json:"start_date" binding:"required,datetime=2006-01-02"`
+	EndDate     string `json:"end_date" binding:"required,datetime=2006-01-02"`
+	VoucherCode string `json:"voucher_code" binding:"omitempty,max=40"`
 }
 
 type ListQuery struct {
@@ -112,6 +115,7 @@ func (s *Service) Create(ctx context.Context, userID int64, idempotencyKey strin
 		IdempotencyKey: idempotencyKey,
 		HoldMinutes:    rules.HoldMinutes,
 		CodePrefix:     rules.CodePrefix,
+		VoucherCode:    strings.TrimSpace(input.VoucherCode),
 	})
 	return created, replayed, mapError(err)
 }
@@ -140,9 +144,12 @@ func (s *Service) Cancel(ctx context.Context, publicID string, userID int64) (Ca
 }
 
 func mapError(err error) error {
+	var invalidVoucher *promotion.InvalidVoucher
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &invalidVoucher):
+		return platform.InvalidRequest(gin.H{"voucher_code": invalidVoucher.Reason})
 	case errors.Is(err, ErrNotFound):
 		return platform.ErrNotFound
 	case errors.Is(err, ErrCarUnavailable):

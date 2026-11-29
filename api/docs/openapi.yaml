@@ -49,8 +49,8 @@ paths:
         - {name: category, in: query, schema: {$ref: '#/components/schemas/CarCategory'}}
         - {name: transmission, in: query, schema: {$ref: '#/components/schemas/Transmission'}}
         - {name: seats_min, in: query, schema: {type: integer, minimum: 1}}
-        - {name: price_max, in: query, schema: {type: integer, minimum: 1}}
-        - {name: price_min, in: query, schema: {type: integer, minimum: 1}}
+        - {name: price_max, in: query, description: "Compared with the daily price after the percentage promotions that apply.", schema: {type: integer, minimum: 1}}
+        - {name: price_min, in: query, description: "Compared with the daily price after the percentage promotions that apply.", schema: {type: integer, minimum: 1}}
         - {name: from, in: query, description: "Must be sent together with `to`.", schema: {type: string, format: date}}
         - {name: to, in: query, schema: {type: string, format: date}}
         - {name: sort, in: query, schema: {type: string, enum: [newest, price_asc, price_desc], default: newest}}
@@ -95,6 +95,26 @@ paths:
         - {$ref: '#/components/parameters/Slug'}
       responses:
         '200': {description: The car, content: {application/json: {schema: {$ref: '#/components/schemas/CarDetailResponse'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /cars/{slug}/quote:
+    get:
+      tags: [Catalog]
+      summary: Price a rental before booking
+      description: >-
+        Returns the days, the subtotal, the discount and the total for a car, dates and rental type, with the promotion that
+        would apply. One promotion applies per booking: the one with the largest discount among the automatic promotions and a valid `voucher_code`;
+        `voucher_applied` says whether the code was the one used. An invalid code answers 400 with the reason under `details.voucher_code`.
+        The quote is not a reservation; the booking is priced again when it is created.
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/Slug'}
+        - {name: start_date, in: query, required: true, schema: {type: string, format: date}}
+        - {name: end_date, in: query, required: true, schema: {type: string, format: date}}
+        - {name: rental_type, in: query, schema: {$ref: '#/components/schemas/RentalType'}}
+        - {name: voucher_code, in: query, schema: {type: string, maxLength: 40}}
+      responses:
+        '200': {description: The price, content: {application/json: {schema: {$ref: '#/components/schemas/QuoteResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '404': {$ref: '#/components/responses/NotFound'}
   /cars/{slug}/availability:
     get:
@@ -1180,6 +1200,43 @@ components:
         daily_rate: {type: integer, format: int64}
         driver_daily_fee: {type: integer, format: int64}
         thumbnail_url: {type: string, nullable: true}
+        promotion:
+          nullable: true
+          description: The automatic promotion running now with the largest discount for this car, if any.
+          allOf:
+            - $ref: '#/components/schemas/Promotion'
+    Promotion:
+      type: object
+      required: [name, code, discount_type, discount_value, ends_at, min_days]
+      properties:
+        name: {type: string}
+        code: {type: string, nullable: true, description: "Null for an automatic promotion."}
+        discount_type: {type: string, enum: [percent, fixed]}
+        discount_value: {type: integer, format: int64, description: "A percentage from 1 to 100, or an amount in rupiah off the whole rental."}
+        ends_at: {type: string, format: date-time, nullable: true}
+        min_days: {type: integer, nullable: true}
+    Quote:
+      type: object
+      required: [days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, voucher_applied]
+      properties:
+        days: {type: integer}
+        daily_rate: {type: integer, format: int64}
+        driver_daily_fee: {type: integer, format: int64}
+        subtotal_amount: {type: integer, format: int64}
+        discount_amount: {type: integer, format: int64}
+        total_amount: {type: integer, format: int64}
+        promotion:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Promotion'
+        voucher_applied: {type: boolean, description: "True when the code in the request is the promotion that applies; false when no code was sent or when an automatic promotion gives a larger discount."}
+    QuoteResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Quote'}}}
+    BookingPromotion:
+      type: object
+      required: [name, code]
+      properties:
+        name: {type: string}
+        code: {type: string, nullable: true}
     PublicPhoto:
       type: object
       required: [url, position]
@@ -1245,9 +1302,10 @@ components:
         rental_type: {$ref: '#/components/schemas/RentalType'}
         start_date: {$ref: '#/components/schemas/Date'}
         end_date: {$ref: '#/components/schemas/Date'}
+        voucher_code: {type: string, maxLength: 40, description: "Optional. A valid code is used when it gives a larger discount than an automatic promotion; an invalid one answers 400 under `details.voucher_code`."}
     Booking:
       type: object
-      required: [id, code, status, car_id, driver_id, rental_type, start_date, end_date, days, daily_rate, driver_daily_fee, total_amount, hold_expires_at, created_at]
+      required: [id, code, status, car_id, driver_id, rental_type, start_date, end_date, days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, hold_expires_at, created_at]
       properties:
         id: {type: string, format: uuid}
         code: {type: string, example: RC-20261127-X7K2AB}
@@ -1260,7 +1318,13 @@ components:
         days: {type: integer}
         daily_rate: {type: integer, format: int64}
         driver_daily_fee: {type: integer, format: int64}
-        total_amount: {type: integer, format: int64}
+        subtotal_amount: {type: integer, format: int64, description: "Days times the daily rate and the driver fee, before any discount."}
+        discount_amount: {type: integer, format: int64}
+        total_amount: {type: integer, format: int64, description: "The amount to pay, after the discount; payments, refunds, commission and reports start from it."}
+        promotion:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/BookingPromotion'
         hold_expires_at: {type: string, format: date-time, nullable: true}
         created_at: {type: string, format: date-time}
     BookingResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Booking'}}}

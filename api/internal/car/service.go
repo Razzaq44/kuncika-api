@@ -41,8 +41,8 @@ type Service struct {
 
 var orderByColumns = map[string]string{
 	"newest":     "c.created_at DESC, c.id",
-	"price_asc":  "c.daily_rate ASC, c.id",
-	"price_desc": "c.daily_rate DESC, c.id",
+	"price_asc":  effectiveRate + " ASC, c.id",
+	"price_desc": effectiveRate + " DESC, c.id",
 }
 
 func NewService(repo *Repository) *Service {
@@ -123,6 +123,8 @@ func applyRange(filter *ListFilter, query ListQuery) error {
 		return err
 	}
 	filter.From, filter.To = &from, &to
+	days := int(to.Sub(from).Hours() / 24)
+	filter.Days = &days
 	return nil
 }
 

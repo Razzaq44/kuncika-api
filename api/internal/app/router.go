@@ -16,6 +16,7 @@ import (
 	"go-rent/api/internal/notify"
 	"go-rent/api/internal/payment"
 	"go-rent/api/internal/platform"
+	"go-rent/api/internal/promotion"
 	"go-rent/api/internal/report"
 	"go-rent/api/internal/settings"
 )
@@ -70,6 +71,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	loginFailures := platform.NewFailureLimiter(config.LoginFailuresAllowed, loginLockoutWindow)
 	auth.NewHandler(authService, loginFailures).RegisterRoutes(public, authed, authLimit, accountLimit)
 	car.NewHandler(car.NewService(car.NewRepository(pool))).RegisterRoutes(public)
+	promotion.NewHandler(promotion.NewService(pool)).RegisterRoutes(public)
 	notifier := notify.New(pool, sender)
 	midtrans := payment.NewMidtransClient(config.MidtransBaseURL, config.MidtransAPIURL, config.MidtransServerKey)
 	paymentService := payment.NewService(payment.NewRepository(pool), midtrans, midtrans, config.MidtransServerKey, config.MidtransSignatureKey).

@@ -7,24 +7,27 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"go-rent/api/internal/promotion"
 )
 
 var ErrNotFound = errors.New("not found")
 
 type Summary struct {
-	ID             int64   `json:"-"`
-	PublicID       string  `json:"id"`
-	Slug           string  `json:"slug"`
-	Brand          string  `json:"brand"`
-	Model          string  `json:"model"`
-	Year           int     `json:"year"`
-	Category       string  `json:"category"`
-	Transmission   string  `json:"transmission"`
-	Seats          int     `json:"seats"`
-	FuelType       string  `json:"fuel_type"`
-	DailyRate      int64   `json:"daily_rate"`
-	DriverDailyFee int64   `json:"driver_daily_fee"`
-	ThumbnailURL   *string `json:"thumbnail_url"`
+	ID             int64            `json:"-"`
+	PublicID       string           `json:"id"`
+	Slug           string           `json:"slug"`
+	Brand          string           `json:"brand"`
+	Model          string           `json:"model"`
+	Year           int              `json:"year"`
+	Category       string           `json:"category"`
+	Transmission   string           `json:"transmission"`
+	Seats          int              `json:"seats"`
+	FuelType       string           `json:"fuel_type"`
+	DailyRate      int64            `json:"daily_rate"`
+	DriverDailyFee int64            `json:"driver_daily_fee"`
+	ThumbnailURL   *string          `json:"thumbnail_url"`
+	Promotion      *promotion.Brief `json:"promotion"`
 }
 
 type Photo struct {
@@ -51,6 +54,7 @@ type ListFilter struct {
 	PriceMin     *int64
 	From         *time.Time
 	To           *time.Time
+	Days         *int
 	OrderBy      string
 	Limit        int
 	Offset       int
@@ -62,17 +66,30 @@ type Repository struct {
 
 const summaryColumns = `c.id, c.public_id::text, c.slug, c.brand, c.model, c.year, c.category, c.transmission,
 	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee,
-	(SELECT p.url FROM car_photos p WHERE p.car_id = c.id ORDER BY p.position, p.id LIMIT 1)`
+	(SELECT p.url FROM car_photos p WHERE p.car_id = c.id ORDER BY p.position, p.id LIMIT 1),
+	(SELECT row_to_json(x) FROM (
+	    SELECT p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days
+	    FROM promotions p
+	    WHERE p.code IS NULL AND ` + promotion.ActiveNow + `
+	      AND (p.car_id IS NULL OR p.car_id = c.id) AND (p.category IS NULL OR p.category = c.category)
+	    ORDER BY CASE WHEN p.discount_type = 'percent' THEN c.daily_rate * p.discount_value / 100 ELSE p.discount_value END DESC, p.id
+	    LIMIT 1) x)`
 
 const blockingBookings = `(b.status IN ('confirmed', 'picked_up')
 	OR (b.status = 'held' AND b.hold_expires_at > now()))`
+
+const effectiveRate = `(c.daily_rate - COALESCE((
+	SELECT max(c.daily_rate * p.discount_value / 100) FROM promotions p
+	WHERE p.code IS NULL AND p.discount_type = 'percent' AND ` + promotion.ActiveNow + `
+	  AND (p.car_id IS NULL OR p.car_id = c.id) AND (p.category IS NULL OR p.category = c.category)
+	  AND (p.min_days IS NULL OR p.min_days <= COALESCE($8::int, 0))), 0))`
 
 const listWhere = `c.status = 'active'
 	AND ($1::text IS NULL OR c.category = $1)
 	AND ($2::text IS NULL OR c.transmission = $2)
 	AND ($3::int IS NULL OR c.seats >= $3)
-	AND ($4::bigint IS NULL OR c.daily_rate <= $4)
-	AND ($5::bigint IS NULL OR c.daily_rate >= $5)
+	AND ($4::bigint IS NULL OR ` + effectiveRate + ` <= $4)
+	AND ($5::bigint IS NULL OR ` + effectiveRate + ` >= $5)
 	AND ($6::date IS NULL OR (
 	    NOT EXISTS (
 	        SELECT 1 FROM bookings b
@@ -92,9 +109,9 @@ func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, in
 		 FROM cars c
 		 WHERE `+listWhere+`
 		 ORDER BY `+filter.OrderBy+`
-		 LIMIT $8 OFFSET $9`,
+		 LIMIT $9 OFFSET $10`,
 		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
-		filter.From, filter.To, filter.Limit, filter.Offset)
+		filter.From, filter.To, filter.Days, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -106,7 +123,7 @@ func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, in
 		var car Summary
 		if err := rows.Scan(&car.ID, &car.PublicID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
 			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
-			&car.ThumbnailURL, &total); err != nil {
+			&car.ThumbnailURL, &car.Promotion, &total); err != nil {
 			return nil, 0, err
 		}
 		cars = append(cars, car)
@@ -127,7 +144,7 @@ func (r *Repository) FindBySlug(ctx context.Context, slug string) (Detail, error
 		 FROM cars c WHERE c.slug = $1 AND c.status = 'active'`, slug).
 		Scan(&car.ID, &car.PublicID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
 			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
-			&car.ThumbnailURL, &car.Description)
+			&car.ThumbnailURL, &car.Promotion, &car.Description)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}
@@ -197,7 +214,7 @@ func (r *Repository) countList(ctx context.Context, filter ListFilter) (int, err
 	err := r.db.QueryRow(ctx,
 		`SELECT count(*) FROM cars c WHERE `+listWhere,
 		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
-		filter.From, filter.To).Scan(&total)
+		filter.From, filter.To, filter.Days).Scan(&total)
 	return total, err
 }
 
@@ -205,7 +222,7 @@ func (r *Repository) CategoryCounts(ctx context.Context, filter ListFilter) (map
 	rows, err := r.db.Query(ctx,
 		`SELECT c.category, count(*) FROM cars c WHERE `+listWhere+` GROUP BY c.category`,
 		nil, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
-		filter.From, filter.To)
+		filter.From, filter.To, filter.Days)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"go-rent/api/internal/commission"
+	"go-rent/api/internal/promotion"
 )
 
 const (
@@ -35,21 +37,29 @@ var (
 )
 
 type Booking struct {
-	ID             int64      `json:"-"`
-	PublicID       string     `json:"id"`
-	Code           string     `json:"code"`
-	Status         string     `json:"status"`
-	CarID          string     `json:"car_id"`
-	DriverID       *string    `json:"driver_id"`
-	RentalType     string     `json:"rental_type"`
-	StartDate      string     `json:"start_date"`
-	EndDate        string     `json:"end_date"`
-	Days           int        `json:"days"`
-	DailyRate      int64      `json:"daily_rate"`
-	DriverDailyFee int64      `json:"driver_daily_fee"`
-	TotalAmount    int64      `json:"total_amount"`
-	HoldExpiresAt  *time.Time `json:"hold_expires_at"`
-	CreatedAt      time.Time  `json:"created_at"`
+	ID             int64           `json:"-"`
+	PublicID       string          `json:"id"`
+	Code           string          `json:"code"`
+	Status         string          `json:"status"`
+	CarID          string          `json:"car_id"`
+	DriverID       *string         `json:"driver_id"`
+	RentalType     string          `json:"rental_type"`
+	StartDate      string          `json:"start_date"`
+	EndDate        string          `json:"end_date"`
+	Days           int             `json:"days"`
+	DailyRate      int64           `json:"daily_rate"`
+	DriverDailyFee int64           `json:"driver_daily_fee"`
+	SubtotalAmount int64           `json:"subtotal_amount"`
+	DiscountAmount int64           `json:"discount_amount"`
+	TotalAmount    int64           `json:"total_amount"`
+	Promotion      *PromotionBrief `json:"promotion"`
+	HoldExpiresAt  *time.Time      `json:"hold_expires_at"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+type PromotionBrief struct {
+	Name string  `json:"name"`
+	Code *string `json:"code"`
 }
 
 type CarBrief struct {
@@ -104,6 +114,7 @@ type CreateParams struct {
 	IdempotencyKey string
 	HoldMinutes    int
 	CodePrefix     string
+	VoucherCode    string
 }
 
 type Repository struct {
@@ -116,15 +127,18 @@ type rowQuerier interface {
 
 type bookingRow struct {
 	Booking
-	start time.Time
-	end   time.Time
+	start     time.Time
+	end       time.Time
+	promoName *string
+	promoCode *string
 }
 
 const bookingColumns = `b.id, b.public_id::text, b.code, b.status,
 	(SELECT public_id::text FROM cars WHERE id = b.car_id),
 	(SELECT public_id::text FROM drivers WHERE id = b.driver_id), b.rental_type,
 	lower(b.period), upper(b.period), b.days, b.daily_rate, b.driver_daily_fee,
-	b.total_amount, b.hold_expires_at, b.created_at`
+	b.subtotal_amount, b.discount_amount, b.total_amount, b.hold_expires_at, b.created_at,
+	(SELECT p.name FROM promotions p WHERE p.id = b.promotion_id), (SELECT p.code FROM promotions p WHERE p.id = b.promotion_id)`
 
 const expireStaleHolds = `WITH expired AS (
 		UPDATE bookings SET status = 'expired'
@@ -206,13 +220,25 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		return Booking{}, false, err
 	}
 
+	days := int(params.End.Sub(params.Start).Hours() / 24)
+	subtotal := int64(days) * (dailyRate + chargedDriverFee)
+	chosen, err := promotion.Choose(ctx, tx, promotion.ChooseInput{CarID: carID, Days: days, Subtotal: subtotal, Code: params.VoucherCode, Lock: true})
+	if err != nil {
+		return Booking{}, false, err
+	}
+	var promotionID *int64
+	var discount int64
+	if chosen != nil {
+		promotionID, discount = &chosen.ID, chosen.Discount
+	}
+
 	var bookingID int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (code, user_id, car_id, driver_id, rental_type, period, daily_rate, driver_daily_fee, hold_expires_at)
-		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10))
+		`INSERT INTO bookings (code, user_id, car_id, driver_id, rental_type, period, daily_rate, driver_daily_fee, hold_expires_at, promotion_id, discount_amount)
+		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10), $11, $12)
 		 RETURNING id`,
 		newCode(codePrefixFor(params)), params.UserID, carID, driverID, params.RentalType,
-		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutesFor(params)).Scan(&bookingID)
+		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutesFor(params), promotionID, discount).Scan(&bookingID)
 	if err != nil {
 		return Booking{}, false, mapExclusionError(err)
 	}
@@ -384,12 +410,16 @@ func (r *Repository) Cancel(ctx context.Context, publicID string, userID int64, 
 func (row *bookingRow) dests() []any {
 	return []any{&row.ID, &row.PublicID, &row.Code, &row.Status, &row.CarID, &row.DriverID, &row.RentalType,
 		&row.start, &row.end, &row.Days, &row.DailyRate, &row.DriverDailyFee,
-		&row.TotalAmount, &row.HoldExpiresAt, &row.CreatedAt}
+		&row.SubtotalAmount, &row.DiscountAmount, &row.TotalAmount, &row.HoldExpiresAt, &row.CreatedAt, &row.promoName, &row.promoCode}
 }
 
 func (row *bookingRow) booking() Booking {
 	row.StartDate = row.start.Format(time.DateOnly)
 	row.EndDate = row.end.Format(time.DateOnly)
+	row.Promotion = nil
+	if row.promoName != nil {
+		row.Promotion = &PromotionBrief{Name: *row.promoName, Code: row.promoCode}
+	}
 	return row.Booking
 }
 
@@ -499,6 +529,9 @@ func findReplay(ctx context.Context, tx pgx.Tx, params CreateParams) (Booking, b
 
 func requestHash(params CreateParams) string {
 	raw := fmt.Sprintf("%s|%s|%s|%s", params.CarPublicID, params.RentalType, params.Start.Format(time.DateOnly), params.End.Format(time.DateOnly))
+	if params.VoucherCode != "" {
+		raw += "|" + strings.ToLower(params.VoucherCode)
+	}
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
