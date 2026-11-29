@@ -20,6 +20,7 @@ func NewHandler(service *Service) *Handler {
 
 func (h *Handler) RegisterRoutes(public *gin.RouterGroup) {
 	public.GET("/cars", h.list)
+	public.GET("/cars/category-counts", h.categoryCounts)
 	public.GET("/cars/:slug", h.detail)
 	public.GET("/cars/:slug/availability", h.availability)
 }
@@ -62,4 +63,19 @@ func (h *Handler) availability(c *gin.Context) {
 	}
 	c.Header("Cache-Control", publicCacheControl)
 	platform.OK(c, http.StatusOK, result)
+}
+
+func (h *Handler) categoryCounts(c *gin.Context) {
+	var query ListQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	counts, err := h.service.CategoryCounts(c.Request.Context(), query)
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Header("Cache-Control", publicCacheControl)
+	platform.OK(c, http.StatusOK, counts)
 }

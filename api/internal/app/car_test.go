@@ -321,3 +321,42 @@ func TestCarAvailability(t *testing.T) {
 		expectError(t, call(t, "GET", path("avanza", 0, 5), "", nil), 404, "not_found")
 	})
 }
+
+func TestCarCategoryCounts(t *testing.T) {
+	reset(t)
+	newCarSpec(t, "city-manual", "city", "manual", 4, 200000)
+	newCarSpec(t, "city-auto", "city", "automatic", 5, 250000)
+	newCarSpec(t, "suv-auto", "suv", "automatic", 7, 800000)
+	newCarSpec(t, "mpv-manual", "mpv", "manual", 7, 350000)
+	inactive := newCarSpec(t, "inactive", "mpv", "manual", 7, 100000)
+	mustExec(t, "UPDATE cars SET status = 'inactive' WHERE id = $1", inactive)
+
+	t.Run("counts active cars per category and leaves out empty ones", func(t *testing.T) {
+		r := call(t, "GET", "/cars/category-counts", "", nil)
+		expectStatus(t, r, 200)
+		eq(t, r.num("data", "city"), 2, "city")
+		eq(t, r.num("data", "suv"), 1, "suv")
+		eq(t, r.num("data", "mpv"), 1, "mpv")
+		if r.get("data").(map[string]any)["luxury"] != nil {
+			t.Fatalf("an empty category must be left out: %v", r.get("data"))
+		}
+	})
+	t.Run("applies the other filters and ignores the category and paging", func(t *testing.T) {
+		r := call(t, "GET", "/cars/category-counts?transmission=manual&category=suv&page=3&per_page=1", "", nil)
+		expectStatus(t, r, 200)
+		eq(t, r.num("data", "city"), 1, "city")
+		eq(t, r.num("data", "mpv"), 1, "mpv")
+		eq(t, len(r.get("data").(map[string]any)), 2, "categories")
+	})
+	t.Run("applies a price range", func(t *testing.T) {
+		r := call(t, "GET", "/cars/category-counts?price_min=250000&price_max=350000", "", nil)
+		expectStatus(t, r, 200)
+		eq(t, r.num("data", "city"), 1, "city")
+		eq(t, r.num("data", "mpv"), 1, "mpv")
+	})
+	t.Run("rejects bad filters like the list does", func(t *testing.T) {
+		for _, query := range []string{"?transmission=cvt", "?price_min=-5", "?from=2027-01-01", "?from=2027-01-06&to=2027-01-05"} {
+			expectStatus(t, call(t, "GET", "/cars/category-counts"+query, "", nil), 400)
+		}
+	})
+}

@@ -53,6 +53,9 @@ func provisionScript(t *testing.T) string {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not on PATH")
 	}
+	if err := exec.Command("bash", "-c", "exit 0").Run(); err != nil {
+		t.Skip("bash on PATH cannot run scripts (for example the Windows WSL launcher without a distribution)")
+	}
 	script, err := filepath.Abs("../../../scripts/provision.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +75,9 @@ func runProvision(t *testing.T, script string, env []string, args ...string) pro
 	}
 	logFile := filepath.Join(t.TempDir(), "calls.log")
 
-	command := exec.Command("bash", append([]string{filepath.ToSlash(script)}, args...)...)
+	command := exec.Command("bash", append([]string{"-c", `PATH="$(cygpath -u "$FAKE_BIN" 2>/dev/null || echo "$FAKE_BIN"):$PATH" exec bash "$@"`, "bash", filepath.ToSlash(script)}, args...)...)
 	command.Env = append(os.Environ(),
+		"FAKE_BIN="+filepath.ToSlash(bin),
 		"PATH="+filepath.ToSlash(bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PROVISION_ROOT="+filepath.ToSlash(root),
 		"PROVISION_POLL_SECONDS=0",

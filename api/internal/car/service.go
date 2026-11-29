@@ -60,15 +60,8 @@ func (s *Service) List(ctx context.Context, query ListQuery) ([]Summary, int, er
 		Limit:        query.PerPage,
 		Offset:       (query.Page - 1) * query.PerPage,
 	}
-	if (query.From == "") != (query.To == "") {
-		return nil, 0, platform.InvalidRequest(gin.H{"from": "from and to must be provided together"})
-	}
-	if query.From != "" {
-		from, to, err := parseRange(query.From, query.To)
-		if err != nil {
-			return nil, 0, err
-		}
-		filter.From, filter.To = &from, &to
+	if err := applyRange(&filter, query); err != nil {
+		return nil, 0, err
 	}
 	return s.repo.List(ctx, filter)
 }
@@ -116,4 +109,32 @@ func parseRange(fromText, toText string) (time.Time, time.Time, error) {
 		return time.Time{}, time.Time{}, platform.InvalidRequest(gin.H{"to": "must be after from"})
 	}
 	return from, to, nil
+}
+
+func applyRange(filter *ListFilter, query ListQuery) error {
+	if (query.From == "") != (query.To == "") {
+		return platform.InvalidRequest(gin.H{"from": "from and to must be provided together"})
+	}
+	if query.From == "" {
+		return nil
+	}
+	from, to, err := parseRange(query.From, query.To)
+	if err != nil {
+		return err
+	}
+	filter.From, filter.To = &from, &to
+	return nil
+}
+
+func (s *Service) CategoryCounts(ctx context.Context, query ListQuery) (map[string]int, error) {
+	filter := ListFilter{
+		Transmission: query.Transmission,
+		SeatsMin:     query.SeatsMin,
+		PriceMax:     query.PriceMax,
+		PriceMin:     query.PriceMin,
+	}
+	if err := applyRange(&filter, query); err != nil {
+		return nil, err
+	}
+	return s.repo.CategoryCounts(ctx, filter)
 }

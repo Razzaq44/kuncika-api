@@ -59,6 +59,22 @@ paths:
       responses:
         '200': {description: Cars, content: {application/json: {schema: {$ref: '#/components/schemas/CarListResponse'}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
+  /cars/category-counts:
+    get:
+      tags: [Catalog]
+      summary: Count active cars per category
+      description: Takes the same filters as `GET /cars` (the `category`, `sort`, `page` and `per_page` parameters are ignored) and returns how many cars each category would have, so a client needs one call instead of one per category. A category with no car is left out.
+      security: []
+      parameters:
+        - {name: transmission, in: query, schema: {$ref: '#/components/schemas/Transmission'}}
+        - {name: seats_min, in: query, schema: {type: integer, minimum: 1}}
+        - {name: price_max, in: query, schema: {type: integer, minimum: 1}}
+        - {name: price_min, in: query, schema: {type: integer, minimum: 1}}
+        - {name: from, in: query, description: "Must be sent together with `to`.", schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+      responses:
+        '200': {description: Counts per category, content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, additionalProperties: {type: integer}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
   /storefront:
     get:
       tags: [Catalog]

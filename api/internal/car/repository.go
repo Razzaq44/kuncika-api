@@ -200,3 +200,25 @@ func (r *Repository) countList(ctx context.Context, filter ListFilter) (int, err
 		filter.From, filter.To).Scan(&total)
 	return total, err
 }
+
+func (r *Repository) CategoryCounts(ctx context.Context, filter ListFilter) (map[string]int, error) {
+	rows, err := r.db.Query(ctx,
+		`SELECT c.category, count(*) FROM cars c WHERE `+listWhere+` GROUP BY c.category`,
+		nil, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
+		filter.From, filter.To)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	counts := map[string]int{}
+	for rows.Next() {
+		var category string
+		var count int
+		if err := rows.Scan(&category, &count); err != nil {
+			return nil, err
+		}
+		counts[category] = count
+	}
+	return counts, rows.Err()
+}
