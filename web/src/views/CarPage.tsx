@@ -4,9 +4,9 @@ import { Link, useParams, useSearchParams } from '~nav'
 import { getAvailability, getCar } from '../api/queries'
 import { BookingPanel } from '../components/BookingPanel'
 import { Gallery } from '../components/Gallery'
+import { Specs } from '../components/Specs'
 import { ErrorState, LoadingState } from '../components/States'
 import { addDays, today } from '../lib/dates'
-import { categoryLabel, fuelLabel, transmissionLabel } from '../lib/labels'
 import { formatRupiah } from '../lib/money'
 import { useResource } from '../lib/useResource'
 import { useTitle } from '../lib/useTitle'
@@ -38,27 +38,22 @@ export function CarPage({ initial }: { initial?: Initial }) {
   const unavailable = availability.state.status === 'ready' ? availability.state.data.data.unavailable : []
   return (
     <div className="stack-large">
-      <p>
+      <nav className="crumbs" aria-label="Breadcrumb">
         <Link to={`/${params.toString() ? `?${params.toString()}` : ''}`}>Back to the cars</Link>
-      </p>
+      </nav>
       <div className="detail">
         <div className="stack">
           <div className="stack-small">
             <h1>
               {item.brand} {item.model} {item.year}
             </h1>
-            <ul className="specs" aria-label="Specifications">
-              <li>{categoryLabel[item.category]}</li>
-              <li>{item.seats} seats</li>
-              <li>{transmissionLabel[item.transmission]}</li>
-              <li>{fuelLabel[item.fuel_type]}</li>
-            </ul>
-            <p className="price">{formatRupiah(item.daily_rate)} / day</p>
+            <Specs car={item} />
+            <p className="price-day">{formatRupiah(item.daily_rate)} / day</p>
           </div>
           <Gallery car={item} />
           {item.description && <p className="measure">{item.description}</p>}
         </div>
-        <div className="stack">
+        <div className="stack detail-aside">
           {availability.state.status === 'error' && <p role="alert">We could not check which dates are taken, so the booking will be checked when you submit it.</p>}
           <BookingPanel key={item.id} car={item} unavailable={unavailable} initial={{ from: params.get('from') ?? '', to: params.get('to') ?? '' }} />
         </div>

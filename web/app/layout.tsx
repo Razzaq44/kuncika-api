@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
 import { siteName, siteUrl } from '../src/lib/site'
+import '@fontsource/barlow/latin-400.css'
+import '@fontsource/barlow/latin-600.css'
 import '../src/styles/tokens.css'
 import '../src/styles/base.css'
 import '../src/styles/components.css'

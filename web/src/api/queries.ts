@@ -48,3 +48,5 @@ export const updateMe = (body: Schemas['UpdateProfileRequest']) => unwrap(api.PA
 
 export const changePassword = (currentPassword: string, newPassword: string) =>
   unwrap(api.POST('/me/password', { body: { current_password: currentPassword, new_password: newPassword } }))
+
+export const getStorefront = (signal?: AbortSignal) => unwrap(api.GET('/storefront', { signal }))

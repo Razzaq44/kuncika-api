@@ -195,7 +195,9 @@ describe('the car page', () => {
       let release: (response: Response) => void = () => undefined
       const calls = show({ 'POST /bookings': () => new Promise<Response>((resolve) => (release = resolve)) as unknown as Response })
       await userEvent.click(await screen.findByRole('button', { name: 'Book for these dates' }))
-      expect(await screen.findByRole('button', { name: 'Booking…' })).toBeDisabled()
+      const busy = await screen.findByRole('button', { name: 'Book for these dates' })
+      await waitFor(() => expect(busy).toHaveAttribute('aria-busy', 'true'))
+      expect(busy).toBeDisabled()
       release(json(201, { data: booking() }))
       await screen.findByText('Booking page')
       expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)

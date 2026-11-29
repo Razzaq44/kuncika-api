@@ -7,6 +7,7 @@ import { changePassword, resendVerification, updateMe } from '../api/queries'
 import { setUser } from '../api/session'
 import { useAuth } from '../auth/AuthContext'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { useForm } from '../lib/useForm'
 import { useTitle } from '../lib/useTitle'
@@ -89,9 +90,7 @@ export function AccountPage() {
           <p className="muted">Your email address is {user.email}.</p>
           <TextField label="Full name" autoComplete="name" {...profile.bind('full_name')} />
           <TextField label="Phone number" type="tel" autoComplete="tel" inputMode="tel" optional {...profile.bind('phone')} />
-          <button type="submit" className="btn btn-primary" disabled={busy === 'profile'}>
-            {busy === 'profile' ? 'Saving…' : 'Save your details'}
-          </button>
+          <Button type="submit" className="btn btn-primary" busy={busy === 'profile'}>Save your details</Button>
         </form>
       </section>
 
@@ -121,9 +120,7 @@ export function AccountPage() {
           <p className="muted">After you change it, you are signed out on every device.</p>
           <TextField label="Current password" type="password" autoComplete="current-password" {...password.bind('current_password')} />
           <TextField label="New password" type="password" autoComplete="new-password" hint="Use 8 to 72 characters." {...password.bind('new_password')} />
-          <button type="submit" className="btn btn-primary" disabled={busy === 'password'}>
-            {busy === 'password' ? 'Changing…' : 'Change the password'}
-          </button>
+          <Button type="submit" className="btn btn-primary" busy={busy === 'password'}>Change the password</Button>
         </form>
       </section>
     </div>

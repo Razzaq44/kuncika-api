@@ -5,6 +5,7 @@ import { Link } from '~nav'
 import { forgotPassword } from '../api/queries'
 import { asApiError } from '../api/errors'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { useForm } from '../lib/useForm'
 import { useTitle } from '../lib/useTitle'
@@ -43,9 +44,7 @@ export function ForgotPasswordPage() {
           <form className="form-grid" onSubmit={submit} noValidate>
             <p className="muted">Enter the email address of your account and we will send you a link.</p>
             <TextField label="Email address" type="email" autoComplete="email" inputMode="email" {...form.bind('email')} />
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? 'Sending…' : 'Send the reset link'}
-            </button>
+            <Button type="submit" className="btn btn-primary" busy={busy}>Send the reset link</Button>
           </form>
         </>
       )}

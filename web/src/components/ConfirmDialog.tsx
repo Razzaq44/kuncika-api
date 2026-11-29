@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, type ReactNode } from 'react'
+import { Button } from './Button'
 
 type Props = {
   open: boolean
@@ -29,9 +30,9 @@ export function ConfirmDialog({ open, title, confirmLabel, keepLabel, busy, onCo
         <h2 id="confirm-title">{title}</h2>
         <div>{children}</div>
         <div className="row">
-          <button type="button" className="btn btn-danger" onClick={onConfirm} disabled={busy}>
-            {busy ? 'Working…' : confirmLabel}
-          </button>
+          <Button type="button" className="btn btn-danger" onClick={onConfirm} busy={busy}>
+            {confirmLabel}
+          </Button>
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
             {keepLabel}
           </button>

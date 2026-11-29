@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from '~nav'
 import { asApiError } from '../api/errors'
 import { resetPassword } from '../api/queries'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { useForm } from '../lib/useForm'
 import { useTitle } from '../lib/useTitle'
@@ -54,9 +55,7 @@ export function ResetPasswordPage() {
       )}
       <form className="form-grid" onSubmit={submit} noValidate>
         <TextField label="New password" type="password" autoComplete="new-password" hint="Use 8 to 72 characters." {...form.bind('new_password')} />
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Saving…' : 'Save the new password'}
-        </button>
+        <Button type="submit" className="btn btn-primary" busy={busy}>Save the new password</Button>
       </form>
     </div>
   )

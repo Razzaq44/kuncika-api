@@ -10,6 +10,7 @@ import { formatRupiah } from '../lib/money'
 import { priceOf, rentalTypeLabel, type RentalType } from '../lib/rental'
 import { useForm } from '../lib/useForm'
 import { Alert } from './Alert'
+import { Button } from './Button'
 import { PriceSummary } from './PriceSummary'
 import { TextField } from './TextField'
 
@@ -127,9 +128,9 @@ export function BookingPanel({ car, unavailable, initial }: Props) {
       )}
 
       {user ? (
-        <button type="submit" className="btn btn-primary" disabled={busy || unverified}>
-          {busy ? 'Booking…' : 'Book for these dates'}
-        </button>
+        <Button type="submit" className="btn btn-primary" busy={busy} disabled={unverified}>
+          Book for these dates
+        </Button>
       ) : (
         <Link className="btn btn-primary" to={`/login?next=${encodeURIComponent(next)}`}>
           Sign in to book

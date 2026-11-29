@@ -180,7 +180,9 @@ describe('a booking waiting for payment', () => {
     let release: (response: Response) => void = () => undefined
     openBooking(booking(), { 'POST /bookings/b1/pay': () => new Promise<Response>((resolve) => (release = resolve)) as unknown as Response })
     await userEvent.click(await screen.findByRole('button', { name: 'Pay Rp 1.050.000' }))
-    expect(await screen.findByRole('button', { name: 'Opening the payment page…' })).toBeDisabled()
+    const busy = await screen.findByRole('button', { name: 'Pay Rp 1.050.000' })
+    await waitFor(() => expect(busy).toHaveAttribute('aria-busy', 'true'))
+    expect(busy).toBeDisabled()
     release(json(200, { data: { order_id: 'o', snap_token: 't', redirect_url: 'https://pay.example/x', expires_at: '2026-11-28T08:00:00Z' } }))
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1))
   })

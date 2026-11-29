@@ -1,10 +1,24 @@
 import type { ReactNode } from 'react'
 import type { ApiError } from '../api/errors'
 
-export function LoadingState({ label }: { label: string }) {
+export function LoadingState({ label, shape = 'detail' }: { label: string; shape?: 'list' | 'detail' }) {
+  const rows = shape === 'list' ? 3 : 1
   return (
-    <div className="state" role="status">
-      <p className="spinner-text">{label}…</p>
+    <div role="status">
+      <p className="visually-hidden">{label}…</p>
+      <div className="skeleton" aria-hidden="true">
+        {Array.from({ length: rows }, (_, index) => (
+          <div key={index} className="skeleton-row">
+            <div className="skeleton-photo" />
+            <div className="stack-small">
+              <div className="skeleton-bar skeleton-bar-wide" />
+              <div className="skeleton-bar" />
+              <div className="skeleton-bar skeleton-bar-short" />
+            </div>
+            <div className="skeleton-bar skeleton-bar-short" />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

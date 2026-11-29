@@ -5,6 +5,7 @@ import { Link, useParams } from '~nav'
 import { asApiError } from '../api/errors'
 import { cancelBooking, getBooking, payBooking, type BookingDetail } from '../api/queries'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { HoldClock } from '../components/HoldClock'
 import { PriceSummary } from '../components/PriceSummary'
@@ -115,9 +116,9 @@ function BookingDetailView({ booking, refresh }: { booking: BookingDetail; refre
           <HoldClock until={booking.hold_expires_at} onExpire={refresh} />
           <p className="muted">After the time above the car is released to other customers.</p>
           <div>
-            <button type="button" className="btn btn-primary" onClick={pay} disabled={working !== null}>
-              {working === 'pay' ? 'Opening the payment page…' : `Pay ${formatRupiah(booking.total_amount)}`}
-            </button>
+            <Button type="button" className="btn btn-primary" onClick={pay} busy={working === 'pay'} disabled={working !== null}>
+              Pay {formatRupiah(booking.total_amount)}
+            </Button>
           </div>
         </div>
       )}

@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from '~nav'
 import { asApiError } from '../api/errors'
 import { useAuth } from '../auth/AuthContext'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { loginNotices } from '../lib/notices'
 import { useForm } from '../lib/useForm'
@@ -47,9 +48,7 @@ export function LoginPage() {
         <p className="muted">All fields are required.</p>
         <TextField label="Email address" type="email" autoComplete="email" inputMode="email" {...form.bind('email')} />
         <TextField label="Password" type="password" autoComplete="current-password" {...form.bind('password')} />
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
-        </button>
+        <Button type="submit" className="btn btn-primary" busy={busy}>Sign in</Button>
       </form>
       <p>
         <Link to="/forgot-password">Forgot your password?</Link>

@@ -17,6 +17,14 @@ body {
   font-size: var(--text-body);
   font-weight: 400;
   line-height: 1.5;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+strong,
+b {
+  font-weight: 600;
 }
 
 h1,
@@ -54,7 +62,7 @@ ol {
 }
 
 a {
-  color: var(--accent);
+  color: var(--text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -71,7 +79,7 @@ code,
 }
 
 :focus-visible {
-  outline: var(--focus-width) solid var(--accent);
+  outline: var(--focus-width) solid var(--focus);
   outline-offset: 2px;
 }
 

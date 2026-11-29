@@ -1,8 +1,10 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
 import { HoldClock, formatCountdown } from './HoldClock'
 import { Pager } from './Pager'
+import { LoadingState } from './States'
 import { StatusLabel, statusText } from './StatusLabel'
 
 afterEach(() => vi.useRealTimers())
@@ -95,7 +97,8 @@ describe('ConfirmDialog', () => {
 
   it('disables both buttons while the action runs', () => {
     setup({ busy: true })
-    expect(screen.getByRole('button', { name: 'Working…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel the booking' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel the booking' })).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByRole('button', { name: 'Keep the booking' })).toBeDisabled()
   })
 
@@ -159,5 +162,75 @@ describe('StatusLabel', () => {
   it.each(Object.entries(statusText))('shows %s as words', (status, text) => {
     render(<StatusLabel status={status as keyof typeof statusText} />)
     expect(screen.getByText(text)).toHaveClass(`status-${status}`)
+  })
+})
+
+describe('Button', () => {
+  it('keeps its label and shows a spinner while busy, and ignores clicks', async () => {
+    const onClick = vi.fn()
+    render(
+      <Button busy onClick={onClick}>
+        Pay now
+      </Button>,
+    )
+    const button = screen.getByRole('button', { name: 'Pay now' })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button.querySelector('.btn-spinner')).toHaveAttribute('aria-hidden', 'true')
+    await userEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('shows no spinner and sends the click when it is not busy', async () => {
+    const onClick = vi.fn()
+    render(<Button onClick={onClick}>Pay now</Button>)
+    const button = screen.getByRole('button', { name: 'Pay now' })
+    expect(button).toBeEnabled()
+    expect(button).not.toHaveAttribute('aria-busy')
+    expect(button.querySelector('.btn-spinner')).toBeNull()
+    await userEvent.click(button)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays disabled for another reason without showing a spinner', () => {
+    render(<Button disabled>Book</Button>)
+    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled()
+    expect(document.querySelector('.btn-spinner')).toBeNull()
+  })
+})
+
+describe('LoadingState', () => {
+  it('announces what is loading and shows a skeleton of the layout, hidden from screen readers', () => {
+    const { container } = render(<LoadingState label="Looking for cars" shape="list" />)
+    expect(screen.getByRole('status')).toHaveTextContent('Looking for cars…')
+    expect(container.querySelector('.skeleton')).toHaveAttribute('aria-hidden', 'true')
+    expect(container.querySelectorAll('.skeleton-row')).toHaveLength(3)
+  })
+
+  it('shows one block for a detail view', () => {
+    const { container } = render(<LoadingState label="Loading the car" />)
+    expect(container.querySelectorAll('.skeleton-row')).toHaveLength(1)
+  })
+})
+
+describe('StatusLabel icons', () => {
+  it.each(Object.keys(statusText))('pairs %s with an icon that screen readers skip', (status) => {
+    const { container } = render(<StatusLabel status={status as keyof typeof statusText} />)
+    expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('uses a different icon for a waiting booking than for a confirmed one', () => {
+    const held = render(<StatusLabel status="held" />).container.innerHTML
+    const confirmed = render(<StatusLabel status="confirmed" />).container.innerHTML
+    expect(held).not.toEqual(confirmed)
+  })
+})
+
+describe('Pager disabled buttons', () => {
+  it('point at the page counter that explains why they are disabled', () => {
+    render(<Pager page={1} perPage={10} total={25} onPage={() => undefined} />)
+    const previous = screen.getByRole('button', { name: 'Previous page' })
+    expect(previous).toBeDisabled()
+    expect(document.getElementById(previous.getAttribute('aria-describedby') ?? '')).toHaveTextContent('Page 1 of 3')
   })
 })

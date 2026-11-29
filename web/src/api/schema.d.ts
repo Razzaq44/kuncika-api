@@ -55,6 +55,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/storefront": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Storefront content set by the partner
+         * @description Today this is the promotion banner. `banner` is `null` unless the superadmin has set a headline
+         *     (`storefront.banner_title`); then it carries the headline, the text, and an optional button (`link` is a path on
+         *     the site that starts with a single `/`, or an `https` address; `link_label` may be empty).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Storefront content */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StorefrontResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cars/{slug}": {
         parameters: {
             query?: never;
@@ -2770,6 +2811,17 @@ export interface components {
         CarDetail: components["schemas"]["CarSummary"] & {
             description: string | null;
             photos: components["schemas"]["PublicPhoto"][];
+        };
+        Banner: {
+            title: string;
+            text: string;
+            link: string;
+            link_label: string;
+        };
+        StorefrontResponse: {
+            data: {
+                banner: components["schemas"]["Banner"] | null;
+            };
         };
         CarListResponse: {
             data: components["schemas"]["CarSummary"][];

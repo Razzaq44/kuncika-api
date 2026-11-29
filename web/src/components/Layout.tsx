@@ -76,7 +76,9 @@ export function Layout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <footer className="footer">
-        <p>Prices are in Indonesian rupiah. Times are in WIB (Western Indonesia Time).</p>
+        <div className="footer-inner">
+          <p>Prices are in Indonesian rupiah. Times are in WIB (Western Indonesia Time).</p>
+        </div>
       </footer>
     </>
   )

@@ -5,6 +5,7 @@ import { Link, useNavigate } from '~nav'
 import { ApiError, asApiError, describeField } from '../api/errors'
 import { useAuth } from '../auth/AuthContext'
 import { Alert } from '../components/Alert'
+import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { useForm } from '../lib/useForm'
 import { useTitle } from '../lib/useTitle'
@@ -49,9 +50,7 @@ export function RegisterPage() {
         <TextField label="Email address" type="email" autoComplete="email" inputMode="email" {...form.bind('email')} />
         <TextField label="Phone number" type="tel" autoComplete="tel" inputMode="tel" optional {...form.bind('phone')} />
         <TextField label="Password" type="password" autoComplete="new-password" hint="Use 8 to 72 characters." {...form.bind('password')} />
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Creating your account…' : 'Create account'}
-        </button>
+        <Button type="submit" className="btn btn-primary" busy={busy}>Create account</Button>
       </form>
       <p>
         Already have an account? <Link to="/login">Sign in</Link>
