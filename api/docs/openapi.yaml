@@ -806,6 +806,28 @@ paths:
         '200': {description: The entries, content: {application/json: {schema: {$ref: '#/components/schemas/AccessLogResponse'}}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/today/fleet:
+    get:
+      tags: [Today]
+      summary: How many cars are on the road, in the workshop and free today
+      description: Counts of active cars for today in Jakarta. A car is out when a booking of it is picked up, in the workshop when a maintenance block covers today, and available otherwise.
+      x-permission: car.read
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The counts, content: {application/json: {schema: {$ref: '#/components/schemas/TodayFleetResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/today/queues:
+    get:
+      tags: [Today]
+      summary: The pickups and returns that need work today
+      description: Confirmed bookings whose start date is today or earlier (the late ones first) and picked-up bookings whose end date is today or earlier (the most overdue first), at most 20 of each, with the total of each.
+      x-permission: booking.read
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The two queues, content: {application/json: {schema: {$ref: '#/components/schemas/TodayQueuesResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/permissions:
     get:
       tags: [Permissions]
@@ -1640,6 +1662,39 @@ components:
         changed_by: {type: string}
         changed_at: {type: string, format: date-time}
     AccessLogResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/AccessLogEntry'}}}}
+    TodayFleet:
+      type: object
+      required: [date, active, out, maintenance, available]
+      properties:
+        date: {type: string, format: date}
+        active: {type: integer}
+        out: {type: integer}
+        maintenance: {type: integer}
+        available: {type: integer}
+    TodayFleetResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TodayFleet'}}}
+    TodayJob:
+      type: object
+      required: [id, code, car, customer, rental_type, start_date, end_date, days_late]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string}
+        car: {type: string}
+        customer: {type: string}
+        rental_type: {type: string, enum: [self_drive, with_driver]}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        days_late: {type: integer, minimum: 0}
+    TodayQueues:
+      type: object
+      required: [date, pickups, pickups_total, returns, returns_total, returns_late]
+      properties:
+        date: {type: string, format: date}
+        pickups: {type: array, items: {$ref: '#/components/schemas/TodayJob'}}
+        pickups_total: {type: integer}
+        returns: {type: array, items: {$ref: '#/components/schemas/TodayJob'}}
+        returns_total: {type: integer}
+        returns_late: {type: integer}
+    TodayQueuesResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TodayQueues'}}}
     PromotionDeleteRequest:
       type: object
       required: [ids]

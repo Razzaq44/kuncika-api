@@ -23,6 +23,7 @@ import (
 	"go-rent/api/internal/report"
 	"go-rent/api/internal/settings"
 	"go-rent/api/internal/theme"
+	"go-rent/api/internal/today"
 )
 
 const loginLockoutWindow = 15 * time.Minute
@@ -101,6 +102,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 
 	fleet.NewHandler(fleet.NewService(fleet.NewRepository(pool), photoStorage(config))).RegisterRoutes(authed)
 	report.NewHandler(report.NewService(report.NewRepository(pool))).RegisterRoutes(authed)
+	today.NewHandler(today.NewService(pool)).RegisterRoutes(authed)
 
 	return router
 }
