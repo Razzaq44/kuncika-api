@@ -651,3 +651,44 @@ func TestAdminCarRoutesAcceptTheSlug(t *testing.T) {
 	expectStatus(t, call(t, "GET", path+"/maintenance", admin, nil), 200)
 	expectError(t, call(t, "GET", "/admin/cars/no-such-car", admin, nil), 404, "not_found")
 }
+
+func TestAdminDeletingCars(t *testing.T) {
+	reset(t)
+	_, admin := newUser(t, "admin@example.com", "admin")
+	_, management := newUser(t, "management@example.com", "management")
+	customerID, _ := newUser(t, "budi@example.com", "customer")
+	free := newCar(t, "free-car", 350000, 0)
+	used := newCar(t, "used-car", 350000, 0)
+	gone := newCar(t, "gone-car", 350000, 0)
+	mustExec(t, `INSERT INTO car_photos (car_id, url, position) VALUES ($1, 'https://img.test/1.jpg', 0)`, free)
+	mustExec(t, `INSERT INTO maintenance_blocks (car_id, period) VALUES ($1, daterange($2::date, $3::date, '[)'))`, free, day(20), day(22))
+	insertBooking(t, customerID, used, 5, 7, "completed")
+
+	t.Run("only a role that writes cars may delete", func(t *testing.T) {
+		expectError(t, call(t, "POST", "/admin/cars/delete", management, map[string]any{"ids": []string{publicOf("cars", free)}}), 403, "forbidden")
+		expectError(t, call(t, "DELETE", adminCarPath(free), management, nil), 403, "forbidden")
+		eq(t, scalar[int](t, "SELECT count(*) FROM cars"), 3, "nothing deleted")
+	})
+	t.Run("the request is checked", func(t *testing.T) {
+		expectError(t, call(t, "POST", "/admin/cars/delete", admin, map[string]any{"ids": []string{}}), 400, "invalid_request")
+		expectError(t, call(t, "POST", "/admin/cars/delete", admin, map[string]any{"ids": []string{"not-an-id"}}), 400, "invalid_request")
+	})
+	t.Run("a car a booking used is kept, the others go with their photos and blocks", func(t *testing.T) {
+		r := call(t, "POST", "/admin/cars/delete", admin, map[string]any{"ids": []string{publicOf("cars", free), publicOf("cars", used), "00000000-0000-4000-8000-000000000000"}})
+		expectStatus(t, r, 200)
+		eq(t, r.length("data", "deleted"), 1, "deleted")
+		eq(t, r.length("data", "skipped"), 2, "skipped: the used car and the one that does not exist")
+		eq(t, scalar[int](t, "SELECT count(*) FROM cars WHERE id = $1", free), 0, "the free car is gone")
+		eq(t, scalar[int](t, "SELECT count(*) FROM car_photos"), 0, "its photos are gone")
+		eq(t, scalar[int](t, "SELECT count(*) FROM maintenance_blocks"), 0, "its blocks are gone")
+		eq(t, scalar[int](t, "SELECT count(*) FROM cars WHERE id = $1", used), 1, "the used car stays")
+	})
+	t.Run("one car, by its slug", func(t *testing.T) {
+		expectStatus(t, call(t, "DELETE", "/admin/cars/gone-car", admin, nil), 204)
+		eq(t, scalar[int](t, "SELECT count(*) FROM cars WHERE id = $1", gone), 0, "gone")
+		expectError(t, call(t, "DELETE", "/admin/cars/gone-car", admin, nil), 404, "not_found")
+	})
+	t.Run("a used car cannot be deleted", func(t *testing.T) {
+		expectError(t, call(t, "DELETE", adminCarPath(used), admin, nil), 409, "car_used")
+	})
+}

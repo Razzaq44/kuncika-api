@@ -507,3 +507,31 @@ func (r *Repository) CarIDBySlug(ctx context.Context, slug string) (string, erro
 	}
 	return publicID, err
 }
+
+func (r *Repository) DeleteCars(ctx context.Context, publicIDs []string) ([]string, []string, error) {
+	rows, err := r.db.Query(ctx,
+		`DELETE FROM cars c
+		 WHERE c.public_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.car_id = c.id)
+		 RETURNING c.public_id::text, COALESCE((SELECT array_agg(p.url) FROM car_photos p WHERE p.car_id = c.id), '{}')`, publicIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var deleted, urls []string
+	for rows.Next() {
+		var id string
+		var photoURLs []string
+		if err := rows.Scan(&id, &photoURLs); err != nil {
+			return nil, nil, err
+		}
+		deleted = append(deleted, id)
+		urls = append(urls, photoURLs...)
+	}
+	return deleted, urls, rows.Err()
+}
+
+func (r *Repository) CarExists(ctx context.Context, publicID string) (bool, error) {
+	var exists bool
+	err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cars WHERE public_id = $1)`, publicID).Scan(&exists)
+	return exists, err
+}

@@ -25,8 +25,10 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup) {
 
 	admin.GET("/cars", platform.Require("car.read"), h.listCars)
 	admin.POST("/cars", platform.Require("car.write"), h.createCar)
+	admin.POST("/cars/delete", platform.Require("car.write"), h.deleteCars)
 	admin.GET("/cars/:id", platform.Require("car.read"), h.getCar)
 	admin.PATCH("/cars/:id", platform.Require("car.write"), h.updateCar)
+	admin.DELETE("/cars/:id", platform.Require("car.write"), h.deleteCar)
 	admin.POST("/cars/:id/photos", platform.Require("car.write"), h.addPhoto)
 	admin.DELETE("/cars/:id/photos/:photo_id", platform.Require("car.write"), h.deletePhoto)
 	admin.GET("/cars/:id/maintenance", platform.Require("car.read"), h.listMaintenance)
@@ -305,4 +307,42 @@ func (h *Handler) carPathID(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	return id, true
+}
+
+type deleteCarsInput struct {
+	IDs []string `json:"ids" binding:"required,min=1,max=100"`
+}
+
+func (h *Handler) deleteCars(c *gin.Context) {
+	var input deleteCarsInput
+	if !bindJSON(c, &input) {
+		return
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(input.IDs))
+	for _, raw := range input.IDs {
+		id, ok := platform.ParsePublicID(raw)
+		if !ok {
+			platform.Fail(c, platform.InvalidRequest(gin.H{"ids": "every id must be a car id"}))
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	result, err := h.service.DeleteCars(c.Request.Context(), ids)
+	respond(c, http.StatusOK, result, err)
+}
+
+func (h *Handler) deleteCar(c *gin.Context) {
+	id, ok := h.carPathID(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteCar(c.Request.Context(), id); err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }

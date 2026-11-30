@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"go-rent/api/internal/platform"
 )
@@ -402,4 +403,56 @@ func (s *Service) removeStoredObject(ctx context.Context, photoURL string) {
 func (s *Service) CarIDBySlug(ctx context.Context, slug string) (string, error) {
 	id, err := s.repo.CarIDBySlug(ctx, slug)
 	return id, mapError(err)
+}
+
+var errCarUsed = platform.NewError(http.StatusConflict, "car_used", "Bookings used this car, so it cannot be deleted. Switch it off instead")
+
+type DeleteCarsResult struct {
+	Deleted []string `json:"deleted"`
+	Skipped []string `json:"skipped"`
+}
+
+func (s *Service) DeleteCars(ctx context.Context, ids []string) (DeleteCarsResult, error) {
+	deleted, urls, err := s.repo.DeleteCars(ctx, ids)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return DeleteCarsResult{}, errCarUsed
+		}
+		return DeleteCarsResult{}, mapError(err)
+	}
+	for _, photoURL := range urls {
+		s.removeStoredObject(ctx, photoURL)
+	}
+	gone := map[string]bool{}
+	for _, id := range deleted {
+		gone[id] = true
+	}
+	result := DeleteCarsResult{Deleted: []string{}, Skipped: []string{}}
+	for _, id := range ids {
+		if gone[id] {
+			result.Deleted = append(result.Deleted, id)
+		} else {
+			result.Skipped = append(result.Skipped, id)
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) DeleteCar(ctx context.Context, id string) error {
+	result, err := s.DeleteCars(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	if len(result.Deleted) == 1 {
+		return nil
+	}
+	exists, err := s.repo.CarExists(ctx, id)
+	if err != nil {
+		return mapError(err)
+	}
+	if !exists {
+		return platform.ErrNotFound
+	}
+	return errCarUsed
 }
