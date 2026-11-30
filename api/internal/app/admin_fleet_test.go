@@ -633,3 +633,21 @@ func TestConcurrentMaintenanceAndBookingNeverOverlap(t *testing.T) {
 		mustExec(t, "UPDATE bookings SET status = 'cancelled' WHERE car_id = $1", carID)
 	}
 }
+
+func TestAdminCarRoutesAcceptTheSlug(t *testing.T) {
+	reset(t)
+	_, admin := newUser(t, "admin@example.com", "admin")
+	created := call(t, "POST", "/admin/cars", admin, carBody(map[string]any{"plate_number": "B 100 AAA", "brand": "Toyota", "model": "Avanza"}))
+	expectStatus(t, created, 201)
+	slug := created.str("data", "slug")
+	path := "/admin/cars/" + slug
+
+	r := call(t, "GET", path, admin, nil)
+	expectStatus(t, r, 200)
+	eq(t, r.str("data", "id"), created.str("data", "id"), "the same car as by id")
+
+	expectStatus(t, call(t, "PATCH", path, admin, map[string]any{"daily_rate": 375000}), 200)
+	eq(t, call(t, "GET", path, admin, nil).num("data", "daily_rate"), 375000, "changed through the slug")
+	expectStatus(t, call(t, "GET", path+"/maintenance", admin, nil), 200)
+	expectError(t, call(t, "GET", "/admin/cars/no-such-car", admin, nil), 404, "not_found")
+}

@@ -417,7 +417,7 @@ paths:
       summary: Car with plate number and photos
       x-permission: car.read
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}]
       responses:
         '200': {description: The car, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCarDetailResponse'}}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -431,7 +431,7 @@ paths:
         at. Setting `status` to `inactive` hides the car and rejects new bookings without touching existing ones.
       x-permission: car.write
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateCarRequest'}}}}
       responses:
         '200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/AdminCarResponse'}}}}
@@ -451,7 +451,7 @@ paths:
         Errors: `413 file_too_large`, `502 storage_error`, `503 storage_unavailable`.
       x-permission: car.write
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}]
       requestBody:
         required: true
         content:
@@ -480,7 +480,7 @@ paths:
       description: Also removes the stored object when the photo lives in our Supabase bucket (best effort).
       x-permission: car.write
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/PhotoId'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}, {$ref: '#/components/parameters/PhotoId'}]
       responses:
         '204': {description: Deleted}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -492,7 +492,7 @@ paths:
       summary: Maintenance blocks of a car, oldest first
       x-permission: car.read
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}]
       responses:
         '200': {description: Blocks, content: {application/json: {schema: {$ref: '#/components/schemas/BlockListResponse'}}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -506,7 +506,7 @@ paths:
         overlap, and with `409 block_overlap` when another maintenance block overlaps. Lapsed holds do not count.
       x-permission: maintenance.write
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BlockRequest'}}}}
       responses:
         '201': {description: Block created, content: {application/json: {schema: {$ref: '#/components/schemas/BlockResponse'}}}}
@@ -522,7 +522,7 @@ paths:
       summary: Remove a maintenance block
       x-permission: maintenance.write
       security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/BlockId'}]
+      parameters: [{$ref: '#/components/parameters/CarRef'}, {$ref: '#/components/parameters/BlockId'}]
       responses:
         '204': {description: Removed}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -1295,6 +1295,7 @@ components:
       bearerFormat: JWT
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    CarRef: {name: id, in: path, required: true, description: "The car's id or its slug, such as toyota-avanza-2022.", schema: {type: string}}
     PhotoId: {name: photo_id, in: path, required: true, schema: {type: string, format: uuid}}
     BlockId: {name: block_id, in: path, required: true, schema: {type: string, format: uuid}}
     Slug: {name: slug, in: path, required: true, schema: {type: string}}

@@ -60,7 +60,7 @@ func (h *Handler) createCar(c *gin.Context) {
 }
 
 func (h *Handler) getCar(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -69,7 +69,7 @@ func (h *Handler) getCar(c *gin.Context) {
 }
 
 func (h *Handler) updateCar(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -82,7 +82,7 @@ func (h *Handler) updateCar(c *gin.Context) {
 }
 
 func (h *Handler) addPhoto(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -99,7 +99,7 @@ func (h *Handler) addPhoto(c *gin.Context) {
 }
 
 func (h *Handler) deletePhoto(c *gin.Context) {
-	carID, ok := pathID(c, "id")
+	carID, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -111,7 +111,7 @@ func (h *Handler) deletePhoto(c *gin.Context) {
 }
 
 func (h *Handler) listMaintenance(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -120,7 +120,7 @@ func (h *Handler) listMaintenance(c *gin.Context) {
 }
 
 func (h *Handler) createMaintenance(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -133,7 +133,7 @@ func (h *Handler) createMaintenance(c *gin.Context) {
 }
 
 func (h *Handler) deleteMaintenance(c *gin.Context) {
-	carID, ok := pathID(c, "id")
+	carID, ok := h.carPathID(c)
 	if !ok {
 		return
 	}
@@ -293,4 +293,16 @@ func (h *Handler) uploadPhoto(c *gin.Context, carID string) {
 
 	photo, err := h.service.UploadPhoto(c.Request.Context(), carID, data, position)
 	respond(c, http.StatusCreated, photo, err)
+}
+
+func (h *Handler) carPathID(c *gin.Context) (string, bool) {
+	if id, ok := platform.ParsePublicID(c.Param("id")); ok {
+		return id, true
+	}
+	id, err := h.service.CarIDBySlug(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		platform.Fail(c, err)
+		return "", false
+	}
+	return id, true
 }

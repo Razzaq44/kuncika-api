@@ -398,3 +398,8 @@ func (s *Service) removeStoredObject(ctx context.Context, photoURL string) {
 		log.Printf("delete stored object %s: %v", objectPath, err)
 	}
 }
+
+func (s *Service) CarIDBySlug(ctx context.Context, slug string) (string, error) {
+	id, err := s.repo.CarIDBySlug(ctx, slug)
+	return id, mapError(err)
+}

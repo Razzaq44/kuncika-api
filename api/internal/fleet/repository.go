@@ -498,3 +498,12 @@ func mapLicenseError(err error) error {
 	}
 	return err
 }
+
+func (r *Repository) CarIDBySlug(ctx context.Context, slug string) (string, error) {
+	var publicID string
+	err := r.db.QueryRow(ctx, `SELECT public_id::text FROM cars WHERE slug = $1`, slug).Scan(&publicID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return publicID, err
+}
