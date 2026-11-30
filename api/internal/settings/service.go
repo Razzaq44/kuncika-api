@@ -53,24 +53,3 @@ func (s *Service) Update(ctx context.Context, actorID int64, input UpdateInput) 
 func (s *Service) Values(ctx context.Context) (Values, error) {
 	return s.repo.Effective(ctx)
 }
-
-type Banner struct {
-	Title     string `json:"title"`
-	Text      string `json:"text"`
-	Link      string `json:"link"`
-	LinkLabel string `json:"link_label"`
-}
-
-func (s *Service) Banner(ctx context.Context) (*Banner, error) {
-	values, err := s.repo.Effective(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if values.Text(KeyBannerTitle) == "" {
-		return nil, nil
-	}
-	return &Banner{
-		Title: values.Text(KeyBannerTitle), Text: values.Text(KeyBannerText),
-		Link: values.Text(KeyBannerLink), LinkLabel: values.Text(KeyBannerLinkLabel),
-	}, nil
-}

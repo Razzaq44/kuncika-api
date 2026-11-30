@@ -1,0 +1,621 @@
+package promotion
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"log"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"go-rent/api/internal/platform"
+)
+
+const (
+	maxBannerImageBytes    = 5 << 20
+	multipartOverheadBytes = 1 << 20
+	storageTimeout         = 20 * time.Second
+)
+
+type Storage interface {
+	Upload(ctx context.Context, objectPath, contentType string, data []byte) (string, error)
+	Delete(ctx context.Context, objectPath string) error
+	ObjectPath(publicURL string) (string, bool)
+}
+
+var (
+	errStorageUnavailable = platform.NewError(http.StatusServiceUnavailable, "storage_unavailable", "File storage is not configured")
+	errStorageFailed      = platform.NewError(http.StatusBadGateway, "storage_error", "The file storage did not accept the upload")
+	errFileTooLarge       = platform.NewError(http.StatusRequestEntityTooLarge, "file_too_large", "The image must be 5 MB or smaller")
+	errNoBanner           = platform.NewError(http.StatusConflict, "banner_missing", "Save the banner before adding an image to it")
+	bannerImageTypes      = map[string]string{"image/jpeg": "jpg", "image/png": "png"}
+	errBannerSize         = platform.InvalidRequest(gin.H{"file": "must be 16:5 and 1200 to 4000 px wide (1600 x 500 px is the standard)"})
+	errCodeTaken          = platform.NewError(http.StatusConflict, "code_taken", "Another promotion already uses this code")
+	codePattern           = regexp.MustCompile(`^[A-Za-z0-9_-]{3,40}$`)
+	linkPattern           = regexp.MustCompile(`^(/([^/\s][^\s]*)?|https://[^\s]+)?$`)
+	textPattern           = regexp.MustCompile(`^[^\x00-\x1f\x7f]*$`)
+)
+
+type AdminBanner struct {
+	Title     string  `json:"title"`
+	Text      string  `json:"text"`
+	Link      string  `json:"link"`
+	LinkLabel string  `json:"link_label"`
+	Position  int     `json:"position"`
+	Status    string  `json:"status"`
+	ImageURL  *string `json:"image_url"`
+}
+
+type Admin struct {
+	ID             string       `json:"id"`
+	Code           *string      `json:"code"`
+	Name           string       `json:"name"`
+	DiscountType   string       `json:"discount_type"`
+	DiscountValue  int64        `json:"discount_value"`
+	StartsAt       time.Time    `json:"starts_at"`
+	EndsAt         *time.Time   `json:"ends_at"`
+	MaxRedemptions *int         `json:"max_redemptions"`
+	MinDays        *int         `json:"min_days"`
+	CarID          *string      `json:"car_id"`
+	Category       *string      `json:"category"`
+	Status         string       `json:"status"`
+	Redeemed       int          `json:"redeemed"`
+	Live           bool         `json:"live"`
+	Banner         *AdminBanner `json:"banner"`
+	CreatedAt      time.Time    `json:"created_at"`
+}
+
+type AdminListQuery struct {
+	Status  *string `form:"status" binding:"omitempty,oneof=active inactive"`
+	Query   *string `form:"q" binding:"omitempty,max=100"`
+	Page    int     `form:"page,default=1" binding:"gte=1"`
+	PerPage int     `form:"per_page,default=20" binding:"gte=1,lte=100"`
+}
+
+type AdminInput struct {
+	Name           string     `json:"name" binding:"required,max=100"`
+	Code           *string    `json:"code"`
+	DiscountType   string     `json:"discount_type" binding:"required,oneof=percent fixed"`
+	DiscountValue  int64      `json:"discount_value" binding:"required,gt=0,lte=1000000000"`
+	StartsAt       *time.Time `json:"starts_at"`
+	EndsAt         *time.Time `json:"ends_at"`
+	MaxRedemptions *int       `json:"max_redemptions" binding:"omitempty,gt=0"`
+	MinDays        *int       `json:"min_days" binding:"omitempty,gt=0"`
+	CarID          *string    `json:"car_id"`
+	Category       *string    `json:"category" binding:"omitempty,oneof=city sedan suv mpv luxury"`
+	Status         *string    `json:"status" binding:"omitempty,oneof=active inactive"`
+}
+
+type BannerInput struct {
+	Title     string  `json:"title" binding:"required,max=80"`
+	Text      string  `json:"text" binding:"max=200"`
+	Link      string  `json:"link" binding:"max=200"`
+	LinkLabel string  `json:"link_label" binding:"max=40"`
+	Position  int     `json:"position" binding:"gte=0,lte=1000"`
+	Status    *string `json:"status" binding:"omitempty,oneof=active inactive"`
+}
+
+type StorefrontBanner struct {
+	ID        string  `json:"id"`
+	Title     string  `json:"title"`
+	Text      string  `json:"text"`
+	Link      string  `json:"link"`
+	LinkLabel string  `json:"link_label"`
+	ImageURL  *string `json:"image_url"`
+}
+
+type BannerStatus struct {
+	Status string `json:"status" binding:"required,oneof=active inactive"`
+}
+
+type AdminService struct {
+	db      *pgxpool.Pool
+	storage Storage
+}
+
+func NewAdminService(db *pgxpool.Pool, storage Storage) *AdminService {
+	return &AdminService{db: db, storage: storage}
+}
+
+const adminColumns = `p.public_id::text, p.code, p.name, p.discount_type, p.discount_value, p.starts_at, p.ends_at, p.max_redemptions,
+	p.min_days, (SELECT c.public_id::text FROM cars c WHERE c.id = p.car_id), p.category, p.status,
+	(SELECT count(*)::int FROM bookings rb WHERE rb.promotion_id = p.id AND rb.status NOT IN ('cancelled', 'expired')
+	  AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now())),
+	(` + ActiveNow + `) AS live,
+	b.title, b.body, b.link, b.link_label, b.position, b.status, b.image_url, p.created_at`
+
+func scanAdmin(row pgx.Row) (Admin, error) {
+	var item Admin
+	var banner struct {
+		title, text, link, linkLabel, status, imageURL *string
+		position                                       *int
+	}
+	err := row.Scan(&item.ID, &item.Code, &item.Name, &item.DiscountType, &item.DiscountValue, &item.StartsAt, &item.EndsAt,
+		&item.MaxRedemptions, &item.MinDays, &item.CarID, &item.Category, &item.Status, &item.Redeemed, &item.Live,
+		&banner.title, &banner.text, &banner.link, &banner.linkLabel, &banner.position, &banner.status, &banner.imageURL, &item.CreatedAt)
+	if err != nil {
+		return Admin{}, err
+	}
+	if banner.title != nil {
+		item.Banner = &AdminBanner{Title: *banner.title, Text: *banner.text, Link: *banner.link, LinkLabel: *banner.linkLabel, Position: *banner.position, Status: *banner.status, ImageURL: banner.imageURL}
+	}
+	return item, nil
+}
+
+func (s *AdminService) List(ctx context.Context, query AdminListQuery) ([]Admin, int, error) {
+	var total int
+	args := []any{query.Status, query.Query}
+	where := ` WHERE ($1::text IS NULL OR p.status = $1) AND ($2::text IS NULL OR p.name ILIKE '%' || $2 || '%' OR p.code ILIKE '%' || $2 || '%')`
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM promotions p`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(ctx,
+		`SELECT `+adminColumns+` FROM promotions p LEFT JOIN promotion_banners b ON b.promotion_id = p.id`+where+
+			` ORDER BY p.id DESC LIMIT $3 OFFSET $4`, append(args, query.PerPage, (query.Page-1)*query.PerPage)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	list := []Admin{}
+	for rows.Next() {
+		item, err := scanAdmin(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		list = append(list, item)
+	}
+	return list, total, rows.Err()
+}
+
+func (s *AdminService) Get(ctx context.Context, id string) (Admin, error) {
+	item, err := scanAdmin(s.db.QueryRow(ctx,
+		`SELECT `+adminColumns+` FROM promotions p LEFT JOIN promotion_banners b ON b.promotion_id = p.id WHERE p.public_id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Admin{}, platform.ErrNotFound
+	}
+	return item, err
+}
+
+func validate(input *AdminInput) error {
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" {
+		return platform.InvalidRequest(gin.H{"name": "required"})
+	}
+	if input.Code != nil {
+		code := strings.TrimSpace(*input.Code)
+		if code == "" {
+			input.Code = nil
+		} else if !codePattern.MatchString(code) {
+			return platform.InvalidRequest(gin.H{"code": "3 to 40 letters, digits, hyphens or underscores"})
+		} else {
+			input.Code = &code
+		}
+	}
+	if input.DiscountType == TypePercent && input.DiscountValue > 100 {
+		return platform.InvalidRequest(gin.H{"discount_value": "a percent cannot be above 100"})
+	}
+	if input.StartsAt != nil && input.EndsAt != nil && !input.EndsAt.After(*input.StartsAt) {
+		return platform.InvalidRequest(gin.H{"ends_at": "must be after the start"})
+	}
+	if input.CarID != nil && input.Category != nil {
+		return platform.InvalidRequest(gin.H{"category": "a promotion applies to one car or one category, not both"})
+	}
+	if input.CarID != nil {
+		id, ok := platform.ParsePublicID(*input.CarID)
+		if !ok {
+			return platform.InvalidRequest(gin.H{"car_id": "unknown car"})
+		}
+		input.CarID = &id
+	}
+	return nil
+}
+
+func (s *AdminService) write(ctx context.Context, id string, input AdminInput, create bool) (Admin, error) {
+	if err := validate(&input); err != nil {
+		return Admin{}, err
+	}
+	status := "active"
+	if input.Status != nil {
+		status = *input.Status
+	}
+	startsAt := time.Now()
+	if input.StartsAt != nil {
+		startsAt = *input.StartsAt
+	}
+	args := []any{input.Code, input.Name, input.DiscountType, input.DiscountValue, startsAt, input.EndsAt, input.MaxRedemptions, input.MinDays, input.CarID, input.Category, status}
+	var publicID string
+	var err error
+	if create {
+		err = s.db.QueryRow(ctx,
+			`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status)
+			 SELECT $1, $2, $3, $4, $5, $6, $7, $8, c.id, $10, $11 FROM (SELECT 1) one LEFT JOIN cars c ON c.public_id = $9::uuid
+			 WHERE $9::uuid IS NULL OR c.id IS NOT NULL
+			 RETURNING public_id::text`, args...).Scan(&publicID)
+	} else {
+		err = s.db.QueryRow(ctx,
+			`UPDATE promotions p SET code = $2, name = $3, discount_type = $4, discount_value = $5, starts_at = $6, ends_at = $7,
+			   max_redemptions = $8, min_days = $9, car_id = (SELECT c.id FROM cars c WHERE c.public_id = $10::uuid), category = $11, status = $12, updated_at = now()
+			 WHERE p.public_id = $1 AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM cars c WHERE c.public_id = $10::uuid))
+			 RETURNING p.public_id::text`, append([]any{id}, args...)...).Scan(&publicID)
+	}
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		if input.CarID != nil {
+			return Admin{}, platform.InvalidRequest(gin.H{"car_id": "unknown car"})
+		}
+		return Admin{}, platform.ErrNotFound
+	case errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "promotions_code_key":
+		return Admin{}, errCodeTaken
+	case err != nil:
+		return Admin{}, err
+	}
+	return s.Get(ctx, publicID)
+}
+
+func (s *AdminService) Create(ctx context.Context, input AdminInput) (Admin, error) {
+	return s.write(ctx, "", input, true)
+}
+
+func (s *AdminService) Replace(ctx context.Context, id string, input AdminInput) (Admin, error) {
+	return s.write(ctx, id, input, false)
+}
+
+func (s *AdminService) SetBanner(ctx context.Context, id string, input BannerInput) (Admin, error) {
+	input.Title = strings.TrimSpace(input.Title)
+	input.Text = strings.TrimSpace(input.Text)
+	input.LinkLabel = strings.TrimSpace(input.LinkLabel)
+	input.Link = strings.TrimSpace(input.Link)
+	switch {
+	case input.Title == "":
+		return Admin{}, platform.InvalidRequest(gin.H{"title": "required"})
+	case !linkPattern.MatchString(input.Link):
+		return Admin{}, platform.InvalidRequest(gin.H{"link": "a path on this site that starts with one slash, or an https address"})
+	case !textPattern.MatchString(input.Title + input.Text + input.LinkLabel):
+		return Admin{}, platform.InvalidRequest(gin.H{"title": "must not contain control characters"})
+	}
+	status := "active"
+	if input.Status != nil {
+		status = *input.Status
+	}
+	tag, err := s.db.Exec(ctx,
+		`INSERT INTO promotion_banners (promotion_id, title, body, link, link_label, position, status)
+		 SELECT p.id, $2, $3, $4, $5, $6, $7 FROM promotions p WHERE p.public_id = $1
+		 ON CONFLICT (promotion_id) DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, link = EXCLUDED.link,
+		   link_label = EXCLUDED.link_label, position = EXCLUDED.position, status = EXCLUDED.status, updated_at = now()`,
+		id, input.Title, input.Text, input.Link, input.LinkLabel, input.Position, status)
+	if err != nil {
+		return Admin{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Admin{}, platform.ErrNotFound
+	}
+	return s.Get(ctx, id)
+}
+
+func (s *AdminService) DeleteBanner(ctx context.Context, id string) error {
+	var imageURL *string
+	err := s.db.QueryRow(ctx, `DELETE FROM promotion_banners WHERE promotion_id = (SELECT id FROM promotions WHERE public_id = $1) RETURNING image_url`, id).Scan(&imageURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platform.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if imageURL != nil {
+		s.removeStoredObject(ctx, *imageURL)
+	}
+	return nil
+}
+
+func (s *AdminService) SetStatus(ctx context.Context, id, status string) (Admin, error) {
+	var publicID string
+	err := s.db.QueryRow(ctx, `UPDATE promotions SET status = $2, updated_at = now() WHERE public_id = $1 RETURNING public_id::text`, id, status).Scan(&publicID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Admin{}, platform.ErrNotFound
+	}
+	if err != nil {
+		return Admin{}, err
+	}
+	return s.Get(ctx, publicID)
+}
+
+func (s *AdminService) UploadBannerImage(ctx context.Context, id string, data []byte) (Admin, error) {
+	if s.storage == nil {
+		return Admin{}, errStorageUnavailable
+	}
+	if len(data) == 0 {
+		return Admin{}, platform.InvalidRequest(gin.H{"file": "required"})
+	}
+	if len(data) > maxBannerImageBytes {
+		return Admin{}, errFileTooLarge
+	}
+	extension, allowed := bannerImageTypes[http.DetectContentType(data)]
+	if !allowed {
+		return Admin{}, platform.InvalidRequest(gin.H{"file": "must be a JPEG or PNG image"})
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return Admin{}, platform.InvalidRequest(gin.H{"file": "is not a readable image"})
+	}
+	if !fitsBanner(config.Width, config.Height) {
+		return Admin{}, errBannerSize
+	}
+	var hasBanner bool
+	var oldURL *string
+	err = s.db.QueryRow(ctx, `SELECT b.id IS NOT NULL, b.image_url FROM promotions p LEFT JOIN promotion_banners b ON b.promotion_id = p.id WHERE p.public_id = $1`, id).Scan(&hasBanner, &oldURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Admin{}, platform.ErrNotFound
+	}
+	if err != nil {
+		return Admin{}, err
+	}
+	if !hasBanner {
+		return Admin{}, errNoBanner
+	}
+	suffix := make([]byte, 12)
+	if _, err := rand.Read(suffix); err != nil {
+		return Admin{}, err
+	}
+	publicURL, err := s.storage.Upload(ctx, fmt.Sprintf("promotions/%s/%s.%s", id, hex.EncodeToString(suffix), extension), http.DetectContentType(data), data)
+	if err != nil {
+		log.Printf("upload banner image for promotion %s: %v", id, err)
+		return Admin{}, errStorageFailed
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE promotion_banners SET image_url = $2, updated_at = now() WHERE promotion_id = (SELECT id FROM promotions WHERE public_id = $1)`, id, publicURL); err != nil {
+		s.removeStoredObject(ctx, publicURL)
+		return Admin{}, err
+	}
+	if oldURL != nil {
+		s.removeStoredObject(ctx, *oldURL)
+	}
+	return s.Get(ctx, id)
+}
+
+func fitsBanner(width, height int) bool {
+	if height <= 0 || width < 1200 || width > 4000 {
+		return false
+	}
+	ratio := float64(width) / float64(height)
+	return ratio >= 3.2*0.97 && ratio <= 3.2*1.03
+}
+
+func (s *AdminService) DeleteBannerImage(ctx context.Context, id string) error {
+	var oldURL string
+	err := s.db.QueryRow(ctx,
+		`WITH old AS (SELECT b.id, b.image_url FROM promotion_banners b JOIN promotions p ON p.id = b.promotion_id WHERE p.public_id = $1 AND b.image_url IS NOT NULL FOR UPDATE OF b)
+		 UPDATE promotion_banners b SET image_url = NULL, updated_at = now() FROM old WHERE b.id = old.id RETURNING old.image_url`, id).Scan(&oldURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platform.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	s.removeStoredObject(ctx, oldURL)
+	return nil
+}
+
+func (s *AdminService) removeStoredObject(ctx context.Context, imageURL string) {
+	if s.storage == nil {
+		return
+	}
+	objectPath, ours := s.storage.ObjectPath(imageURL)
+	if !ours {
+		return
+	}
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageTimeout)
+	defer cancel()
+	if err := s.storage.Delete(detached, objectPath); err != nil {
+		log.Printf("delete stored object %s: %v", objectPath, err)
+	}
+}
+
+func (s *AdminService) Banners(ctx context.Context) ([]StorefrontBanner, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT p.public_id::text, b.title, b.body, b.link, b.link_label, b.image_url
+		 FROM promotion_banners b JOIN promotions p ON p.id = b.promotion_id
+		 WHERE b.status = 'active' AND `+ActiveNow+`
+		 ORDER BY b.position, b.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	banners := []StorefrontBanner{}
+	for rows.Next() {
+		var banner StorefrontBanner
+		if err := rows.Scan(&banner.ID, &banner.Title, &banner.Text, &banner.Link, &banner.LinkLabel, &banner.ImageURL); err != nil {
+			return nil, err
+		}
+		banners = append(banners, banner)
+	}
+	return banners, rows.Err()
+}
+
+type AdminHandler struct {
+	service *AdminService
+}
+
+func NewAdminHandler(service *AdminService) *AdminHandler {
+	return &AdminHandler{service: service}
+}
+
+func (h *AdminHandler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.HandlerFunc) {
+	admin := authed.Group("/admin")
+	admin.GET("/promotions", platform.Require("promotion.manage"), h.list)
+	admin.POST("/promotions", platform.Require("promotion.manage"), writeLimit, h.create)
+	admin.GET("/promotions/:id", platform.Require("promotion.manage"), h.get)
+	admin.PUT("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.replace)
+	admin.PATCH("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.setStatus)
+	admin.PUT("/promotions/:id/banner", platform.Require("promotion.manage"), writeLimit, h.setBanner)
+	admin.POST("/promotions/:id/banner/image", platform.Require("promotion.manage"), writeLimit, h.uploadImage)
+	admin.DELETE("/promotions/:id/banner/image", platform.Require("promotion.manage"), writeLimit, h.deleteImage)
+	admin.DELETE("/promotions/:id/banner", platform.Require("promotion.manage"), writeLimit, h.deleteBanner)
+}
+
+func (h *AdminHandler) RegisterPublicRoutes(public *gin.RouterGroup) {
+	public.GET("/storefront", h.storefront)
+}
+
+func (h *AdminHandler) storefront(c *gin.Context) {
+	banners, err := h.service.Banners(c.Request.Context())
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	platform.OK(c, http.StatusOK, gin.H{"banners": banners})
+}
+
+func (h *AdminHandler) list(c *gin.Context) {
+	var query AdminListQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	list, total, err := h.service.List(c.Request.Context(), query)
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	platform.Page(c, list, query.Page, query.PerPage, total)
+}
+
+func (h *AdminHandler) create(c *gin.Context) {
+	var input AdminInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	respond(c, http.StatusCreated)(h.service.Create(c.Request.Context(), input))
+}
+
+func (h *AdminHandler) get(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	respond(c, http.StatusOK)(h.service.Get(c.Request.Context(), id))
+}
+
+func (h *AdminHandler) replace(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var input AdminInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	respond(c, http.StatusOK)(h.service.Replace(c.Request.Context(), id, input))
+}
+
+func (h *AdminHandler) setBanner(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var input BannerInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	respond(c, http.StatusOK)(h.service.SetBanner(c.Request.Context(), id, input))
+}
+
+func (h *AdminHandler) setStatus(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var input BannerStatus
+	if err := c.ShouldBindJSON(&input); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	respond(c, http.StatusOK)(h.service.SetStatus(c.Request.Context(), id, input.Status))
+}
+
+func (h *AdminHandler) uploadImage(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBannerImageBytes+multipartOverheadBytes)
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge), strings.Contains(err.Error(), "request body too large"):
+			platform.Fail(c, errFileTooLarge)
+		case errors.Is(err, http.ErrMissingFile):
+			platform.Fail(c, platform.InvalidRequest(gin.H{"file": "required"}))
+		default:
+			platform.Fail(c, platform.InvalidRequest(gin.H{"body": "invalid multipart form"}))
+		}
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxBannerImageBytes+1))
+	if err != nil {
+		platform.Fail(c, platform.InvalidRequest(gin.H{"file": "could not be read"}))
+		return
+	}
+	respond(c, http.StatusOK)(h.service.UploadBannerImage(c.Request.Context(), id, data))
+}
+
+func (h *AdminHandler) deleteImage(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteBannerImage(c.Request.Context(), id); err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *AdminHandler) deleteBanner(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteBanner(c.Request.Context(), id); err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func pathID(c *gin.Context) (string, bool) {
+	id, ok := platform.ParsePublicID(c.Param("id"))
+	if !ok {
+		platform.Fail(c, platform.ErrNotFound)
+		return "", false
+	}
+	return id, true
+}
+
+func respond(c *gin.Context, status int) func(Admin, error) {
+	return func(item Admin, err error) {
+		if err != nil {
+			platform.Fail(c, err)
+			return
+		}
+		platform.OK(c, status, item)
+	}
+}

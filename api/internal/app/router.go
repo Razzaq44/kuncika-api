@@ -80,7 +80,9 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 
 	settingsHandler := settings.NewHandler(settingsService)
 	settingsHandler.RegisterRoutes(authed, writeLimit)
-	settingsHandler.RegisterPublicRoutes(public)
+	promotionAdmin := promotion.NewAdminHandler(promotion.NewAdminService(pool, photoStorage(config)))
+	promotionAdmin.RegisterRoutes(authed, writeLimit)
+	promotionAdmin.RegisterPublicRoutes(public)
 	commission.NewHandler(commission.NewService(commission.NewRepository(pool)).WithDueDays(commissionDueDays(settingsService))).RegisterRoutes(authed, writeLimit)
 
 	bookingHandler := booking.NewHandler(booking.NewService(booking.NewRepository(pool)).WithPaymentCanceller(paymentService).WithNotifier(notifier).WithRules(bookingRules{settings: settingsService}))

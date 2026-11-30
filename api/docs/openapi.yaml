@@ -37,6 +37,7 @@ tags:
   - name: Admin bookings
   - name: Reports
   - name: Settings
+  - name: Promotions
   - name: Commission
 paths:
   /cars:
@@ -80,9 +81,10 @@ paths:
       tags: [Catalog]
       summary: Storefront content set by the partner
       description: |
-        Today this is the promotion banner. `banner` is `null` unless the superadmin has set a headline
-        (`storefront.banner_title`); then it carries the headline, the text, and an optional button (`link` is a path on
-        the site that starts with a single `/`, or an `https` address; `link_label` may be empty).
+        `banners` lists the banners of promotions that are live now (active, started, not ended, not used up) whose
+        banner is switched on, ordered by `position`. A promotion without a banner adds nothing; an empty list means the
+        storefront shows none. `id` is the promotion's id. `link` is a path on the site that starts with a single `/`,
+        or an `https` address; it and `link_label` may be empty.
       security: []
       responses:
         '200': {description: Storefront content, content: {application/json: {schema: {$ref: '#/components/schemas/StorefrontResponse'}}}}
@@ -754,6 +756,147 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
 
+  /admin/promotions:
+    get:
+      tags: [Promotions]
+      summary: All promotions and vouchers, newest first
+      description: Each item says whether it is `live` now and carries its banner, if it has one.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/ActiveStatus'}}
+        - {name: q, in: query, description: "Case-insensitive match on name or code.", schema: {type: string, maxLength: 100}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: Promotions, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Promotions]
+      summary: Create a promotion or a voucher
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionRequest'}}}}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/promotions/{id}:
+    get:
+      tags: [Promotions]
+      summary: One promotion with its banner
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: The promotion, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Promotions]
+      summary: Switch a promotion on or off
+      description: Sets only `status`. An inactive promotion gives no discount to new bookings and its banner leaves the storefront; bookings already made keep what they got.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionStatusRequest'}}}}
+      responses:
+        '200': {description: The promotion, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Promotions]
+      summary: Replace a promotion
+      description: Bookings that already used the promotion keep the discount they got. Set `status` to `inactive` to stop it; a promotion is never deleted.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionRequest'}}}}
+      responses:
+        '200': {description: Replaced, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/promotions/{id}/banner:
+    put:
+      tags: [Promotions]
+      summary: Set the promotion's banner
+      description: A promotion has at most one banner. It shows on the storefront while its own `status` is `active` and the promotion is live.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionBannerRequest'}}}}
+      responses:
+        '200': {description: The promotion with its banner, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [Promotions]
+      summary: Remove the promotion's banner
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '204': {description: Removed}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /admin/promotions/{id}/banner/image:
+    post:
+      tags: [Promotions]
+      summary: Upload the banner image
+      description: |
+        `multipart/form-data`, field `file`: a JPEG or PNG up to 5 MB (the type is detected from the content), stored in Supabase Storage.
+        The banner is one full block with its text floating on the image, so the image has a standard size: a ratio of 16:5 (within 3%) and 1200 to 4000 px wide;
+        1600 x 500 px is the standard. Any other shape answers `400 invalid_request`. A phone crops the sides, so keep what matters in the middle.
+        The banner must exist first (`409 banner_missing`). A new image replaces the old one, which is deleted from storage.
+        Errors: `413 file_too_large`, `502 storage_error`, `503 storage_unavailable`.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '200': {description: The promotion with its banner, content: {application/json: {schema: {$ref: '#/components/schemas/AdminPromotionResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+    delete:
+      tags: [Promotions]
+      summary: Remove the banner image
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '204': {description: Removed}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /reports/summary:
     get:
       tags: [Reports]
@@ -1251,25 +1394,95 @@ components:
           properties:
             description: {type: string, nullable: true}
             photos: {type: array, items: {$ref: '#/components/schemas/PublicPhoto'}}
-    Banner:
+    StorefrontBanner:
       type: object
-      required: [title, text, link, link_label]
+      required: [id, title, text, link, link_label, image_url]
       properties:
+        id: {type: string, format: uuid, description: The id of the promotion the banner belongs to.}
         title: {type: string, maxLength: 80}
         text: {type: string, maxLength: 200}
         link: {type: string, maxLength: 200}
         link_label: {type: string, maxLength: 40}
+        image_url: {type: string, nullable: true, description: "The banner image, or null when it has none."}
     StorefrontResponse:
       type: object
       required: [data]
       properties:
         data:
           type: object
-          required: [banner]
+          required: [banners]
           properties:
-            banner:
-              nullable: true
-              allOf: [{$ref: '#/components/schemas/Banner'}]
+            banners: {type: array, items: {$ref: '#/components/schemas/StorefrontBanner'}}
+    AdminPromotionBanner:
+      type: object
+      required: [title, text, link, link_label, position, status, image_url]
+      properties:
+        title: {type: string, maxLength: 80}
+        text: {type: string, maxLength: 200}
+        link: {type: string, maxLength: 200}
+        link_label: {type: string, maxLength: 40}
+        position: {type: integer, minimum: 0, description: Lower numbers come first on the storefront.}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+        image_url: {type: string, nullable: true, description: "The banner image (JPEG or PNG, up to 5 MB, 16:5, 1600 x 500 px is the standard), set with POST .../banner/image; null when it has none."}
+    AdminPromotion:
+      type: object
+      required: [id, code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status, redeemed, live, banner, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string, nullable: true, description: A voucher code; null means the promotion applies automatically.}
+        name: {type: string, maxLength: 100}
+        discount_type: {type: string, enum: [percent, fixed]}
+        discount_value: {type: integer, format: int64}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time, nullable: true}
+        max_redemptions: {type: integer, nullable: true}
+        min_days: {type: integer, nullable: true}
+        car_id: {type: string, format: uuid, nullable: true}
+        category: {type: string, nullable: true, enum: [city, sedan, suv, mpv, luxury, null]}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+        redeemed: {type: integer, description: Bookings that currently hold or used this promotion.}
+        live: {type: boolean, description: "True when the promotion is active, started, not ended and not used up."}
+        banner: {allOf: [{$ref: '#/components/schemas/AdminPromotionBanner'}], nullable: true}
+        created_at: {type: string, format: date-time}
+    AdminPromotionResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AdminPromotion'}}}
+    AdminPromotionListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/AdminPromotion'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    PromotionRequest:
+      type: object
+      required: [name, discount_type, discount_value]
+      description: Replaces every editable field, so a field left out is cleared (the banner is not touched).
+      properties:
+        name: {type: string, maxLength: 100}
+        code: {type: string, nullable: true, description: "3 to 40 letters, digits, hyphens or underscores; unique in any letter case (409 code_taken). Blank or null means automatic."}
+        discount_type: {type: string, enum: [percent, fixed]}
+        discount_value: {type: integer, format: int64, minimum: 1, description: A percent may not exceed 100.}
+        starts_at: {type: string, format: date-time, description: Defaults to now.}
+        ends_at: {type: string, format: date-time, nullable: true, description: Must be after the start.}
+        max_redemptions: {type: integer, minimum: 1, nullable: true}
+        min_days: {type: integer, minimum: 1, nullable: true}
+        car_id: {type: string, format: uuid, nullable: true, description: One car; not together with a category.}
+        category: {type: string, nullable: true, enum: [city, sedan, suv, mpv, luxury, null]}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+    PromotionStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: {$ref: '#/components/schemas/ActiveStatus'}
+    PromotionBannerRequest:
+      type: object
+      required: [title]
+      description: Replaces the promotion's banner, so a field left out is cleared. The image is set separately and is kept.
+      properties:
+        title: {type: string, maxLength: 80}
+        text: {type: string, maxLength: 200}
+        link: {type: string, maxLength: 200, description: "A path on this site that starts with one slash, such as /?category=suv, or an https address; empty shows no button."}
+        link_label: {type: string, maxLength: 40, description: "Words on the button; empty uses a neutral label."}
+        position: {type: integer, minimum: 0, maximum: 1000, default: 0}
+        status: {$ref: '#/components/schemas/ActiveStatus'}
     CarListResponse:
       type: object
       required: [data, meta]

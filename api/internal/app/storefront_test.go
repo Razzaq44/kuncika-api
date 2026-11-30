@@ -1,98 +1,73 @@
 package app_test
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 const storefrontPath = "/storefront"
 
-func TestStorefrontHasNoBannerByDefault(t *testing.T) {
+func newBannerPromotion(t *testing.T, spec promoSpec, title string, position int, bannerStatus string) string {
+	t.Helper()
+	id := newPromotion(t, spec)
+	mustExec(t, `INSERT INTO promotion_banners (promotion_id, title, body, link, link_label, position, status) VALUES ($1, $2, 'Text', '/?category=suv', 'See SUVs', $3, $4)`, id, title, position, bannerStatus)
+	return publicOf("promotions", id)
+}
+
+func TestStorefrontHasNoBannersByDefault(t *testing.T) {
 	resetDefaults(t)
 	r := call(t, "GET", storefrontPath, "", nil)
 	expectStatus(t, r, 200)
-	if r.get("data", "banner") != nil {
-		t.Fatalf("a deployment that set nothing shows no banner: %v", r.get("data", "banner"))
+	banners, _ := r.get("data", "banners").([]any)
+	if r.get("data", "banners") == nil || len(banners) != 0 {
+		t.Fatalf("a deployment with no banner promotion shows an empty list: %v", r.get("data"))
 	}
 }
 
-func TestStorefrontShowsTheBannerTheSuperadminSets(t *testing.T) {
+func TestStorefrontShowsTheBannersOfLivePromotionsInOrder(t *testing.T) {
 	resetDefaults(t)
-	_, token := newSuperadmin(t)
-	expectStatus(t, setSetting(t, token, map[string]any{
-		"storefront.banner_title":      "Year-end rates",
-		"storefront.banner_text":       "Book before 20 December and pick up in January.",
-		"storefront.banner_link":       "/?category=suv",
-		"storefront.banner_link_label": "See SUVs",
-	}), 200)
+	second := newBannerPromotion(t, promoSpec{name: "Second", value: 10}, "Second banner", 2, "active")
+	first := newBannerPromotion(t, promoSpec{name: "First", value: 15}, "First banner", 1, "active")
 
 	r := call(t, "GET", storefrontPath, "", nil)
 	expectStatus(t, r, 200)
-	eq(t, r.str("data", "banner", "title"), "Year-end rates", "title")
-	eq(t, r.str("data", "banner", "text"), "Book before 20 December and pick up in January.", "text")
-	eq(t, r.str("data", "banner", "link"), "/?category=suv", "link")
-	eq(t, r.str("data", "banner", "link_label"), "See SUVs", "label")
+	eq(t, r.str("data", "banners", 0, "title"), "First banner", "first title")
+	eq(t, r.str("data", "banners", 0, "id"), first, "first id is the promotion's")
+	eq(t, r.str("data", "banners", 0, "text"), "Text", "text")
+	eq(t, r.str("data", "banners", 0, "link"), "/?category=suv", "link")
+	eq(t, r.str("data", "banners", 0, "link_label"), "See SUVs", "link label")
+	eq(t, r.str("data", "banners", 1, "title"), "Second banner", "second title")
+	eq(t, r.str("data", "banners", 1, "id"), second, "second id")
 
-	t.Run("anyone can read it, signed in or not", func(t *testing.T) {
+	t.Run("anyone can read them, signed in or not", func(t *testing.T) {
 		_, customer := newUser(t, "customer@example.com", "customer")
 		expectStatus(t, call(t, "GET", storefrontPath, customer, nil), 200)
 	})
-	t.Run("only the headline is required", func(t *testing.T) {
-		expectStatus(t, setSetting(t, token, map[string]any{"storefront.banner_text": "", "storefront.banner_link": "", "storefront.banner_link_label": ""}), 200)
-		r := call(t, "GET", storefrontPath, "", nil)
-		eq(t, r.str("data", "banner", "title"), "Year-end rates", "title")
-		eq(t, r.str("data", "banner", "link"), "", "no link")
-	})
-	t.Run("clearing the headline hides the banner even when the rest is set", func(t *testing.T) {
-		expectStatus(t, setSetting(t, token, map[string]any{"storefront.banner_text": "Still here", "storefront.banner_title": ""}), 200)
-		if call(t, "GET", storefrontPath, "", nil).get("data", "banner") != nil {
-			t.Fatal("no headline means no banner")
-		}
-	})
 }
 
-func TestBannerSettingsRejectUnsafeInput(t *testing.T) {
+func TestBannersFollowTheirPromotionAndTheirOwnSwitch(t *testing.T) {
 	resetDefaults(t)
-	_, token := newSuperadmin(t)
-	invalid := map[string]map[string]any{
-		"a script link":                    {"storefront.banner_link": "javascript:alert(1)"},
-		"a data link":                      {"storefront.banner_link": "data:text/html,hi"},
-		"a plain http link":                {"storefront.banner_link": "http://example.com"},
-		"a protocol-relative link":         {"storefront.banner_link": "//evil.example.com"},
-		"a relative link without a slash":  {"storefront.banner_link": "cars"},
-		"a link with a space":              {"storefront.banner_link": "/cars now"},
-		"an https link with nothing after": {"storefront.banner_link": "https://"},
-		"a link with a newline":            {"storefront.banner_link": "/cars\n"},
-		"a link of 201 characters":         {"storefront.banner_link": "/" + strings.Repeat("a", 200)},
-		"a title of 81 characters":         {"storefront.banner_title": strings.Repeat("a", 81)},
-		"a title with a newline":           {"storefront.banner_title": "one\ntwo"},
-		"a text of 201 characters":         {"storefront.banner_text": strings.Repeat("a", 201)},
-		"a link label of 41 characters":    {"storefront.banner_link_label": strings.Repeat("a", 41)},
-		"a number for the title":           {"storefront.banner_title": 5},
+	newBannerPromotion(t, promoSpec{name: "Live", value: 10}, "Live", 0, "active")
+	newBannerPromotion(t, promoSpec{name: "Banner off", value: 10}, "Banner off", 1, "inactive")
+	newBannerPromotion(t, promoSpec{name: "Promotion off", value: 10, status: "inactive"}, "Promotion off", 2, "active")
+	newBannerPromotion(t, promoSpec{name: "Not yet", value: 10, startsHours: 48}, "Not yet", 3, "active")
+	newBannerPromotion(t, promoSpec{name: "Ended", value: 10, startsHours: -48, endsHours: hours(-1)}, "Ended", 4, "active")
+	newBannerPromotion(t, promoSpec{name: "Limited", value: 10, maxRedemptions: hours(1)}, "Limited", 5, "active")
+
+	r := call(t, "GET", storefrontPath, "", nil)
+	expectStatus(t, r, 200)
+	titles := []string{}
+	for index := 0; r.get("data", "banners", index) != nil; index++ {
+		titles = append(titles, r.str("data", "banners", index, "title"))
 	}
-	for name, values := range invalid {
-		t.Run(name, func(t *testing.T) {
-			expectError(t, setSetting(t, token, values), 400, "invalid_request")
-			if call(t, "GET", storefrontPath, "", nil).get("data", "banner") != nil {
-				t.Fatal("a rejected change must not show a banner")
-			}
-		})
+	want := []string{"Live", "Limited"}
+	if len(titles) != len(want) || titles[0] != want[0] || titles[1] != want[1] {
+		t.Fatalf("only banners that are on, of promotions that are live, are shown: got %v, want %v", titles, want)
 	}
-	t.Run("safe links are accepted", func(t *testing.T) {
-		for _, link := range []string{"/", "/?category=suv", "/cars/honda-brio-2023", "https://example.com/promo?x=1"} {
-			expectStatus(t, setSetting(t, token, map[string]any{"storefront.banner_link": link}), 200)
-		}
-	})
 }
 
-func TestBannerIsAuditedAndOnlyTheSuperadminCanChangeIt(t *testing.T) {
+func TestPromotionWithoutABannerShowsNothing(t *testing.T) {
 	resetDefaults(t)
-	_, admin := newUser(t, "admin@example.com", "admin")
-	expectError(t, setSetting(t, admin, map[string]any{"storefront.banner_title": "Hijack"}), 403, "forbidden")
-	if call(t, "GET", storefrontPath, "", nil).get("data", "banner") != nil {
-		t.Fatal("an admin cannot publish a banner")
+	newPromotion(t, promoSpec{name: "No banner", value: 10})
+	r := call(t, "GET", storefrontPath, "", nil)
+	if r.get("data", "banners", 0) != nil {
+		t.Fatal("a promotion with no banner adds nothing to the storefront")
 	}
-	_, token := newSuperadmin(t)
-	expectStatus(t, setSetting(t, token, map[string]any{"storefront.banner_title": "Year-end rates"}), 200)
-	eq(t, scalar[string](t, "SELECT new_value FROM settings_audit WHERE key = 'storefront.banner_title'"), "Year-end rates", "audited")
 }
