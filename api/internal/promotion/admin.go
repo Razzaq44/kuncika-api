@@ -45,6 +45,7 @@ var (
 	bannerImageTypes      = map[string]string{"image/jpeg": "jpg", "image/png": "png"}
 	errBannerSize         = platform.InvalidRequest(gin.H{"file": "must be 16:5 and 1200 to 4000 px wide (1600 x 500 px is the standard)"})
 	errCodeTaken          = platform.NewError(http.StatusConflict, "code_taken", "Another promotion already uses this code")
+	errPromotionUsed      = platform.NewError(http.StatusConflict, "promotion_used", "Bookings used this promotion, so it cannot be deleted. Switch it off instead")
 	codePattern           = regexp.MustCompile(`^[A-Za-z0-9_-]{3,40}$`)
 	linkPattern           = regexp.MustCompile(`^(/([^/\s][^\s]*)?|https://[^\s]+)?$`)
 	textPattern           = regexp.MustCompile(`^[^\x00-\x1f\x7f]*$`)
@@ -457,9 +458,11 @@ func (h *AdminHandler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.Ha
 	admin := authed.Group("/admin")
 	admin.GET("/promotions", platform.Require("promotion.manage"), h.list)
 	admin.POST("/promotions", platform.Require("promotion.manage"), writeLimit, h.create)
+	admin.POST("/promotions/delete", platform.Require("promotion.manage"), writeLimit, h.deleteMany)
 	admin.GET("/promotions/:id", platform.Require("promotion.manage"), h.get)
 	admin.PUT("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.replace)
 	admin.PATCH("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.setStatus)
+	admin.DELETE("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.deleteOne)
 	admin.PUT("/promotions/:id/banner", platform.Require("promotion.manage"), writeLimit, h.setBanner)
 	admin.POST("/promotions/:id/banner/image", platform.Require("promotion.manage"), writeLimit, h.uploadImage)
 	admin.DELETE("/promotions/:id/banner/image", platform.Require("promotion.manage"), writeLimit, h.deleteImage)
@@ -618,4 +621,118 @@ func respond(c *gin.Context, status int) func(Admin, error) {
 		}
 		platform.OK(c, status, item)
 	}
+}
+
+type DeleteInput struct {
+	IDs []string `json:"ids" binding:"required,min=1,max=100"`
+}
+
+type DeleteResult struct {
+	Deleted []string `json:"deleted"`
+	Skipped []string `json:"skipped"`
+}
+
+func (s *AdminService) DeleteMany(ctx context.Context, ids []string) (DeleteResult, error) {
+	rows, err := s.db.Query(ctx,
+		`DELETE FROM promotions p
+		 WHERE p.public_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.promotion_id = p.id)
+		 RETURNING p.public_id::text, (SELECT pb.image_url FROM promotion_banners pb WHERE pb.promotion_id = p.id)`, ids)
+	if err != nil {
+		return DeleteResult{}, deleteError(err)
+	}
+	defer rows.Close()
+	gone := map[string]bool{}
+	var images []string
+	for rows.Next() {
+		var id string
+		var imageURL *string
+		if err := rows.Scan(&id, &imageURL); err != nil {
+			return DeleteResult{}, err
+		}
+		gone[id] = true
+		if imageURL != nil {
+			images = append(images, *imageURL)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return DeleteResult{}, deleteError(err)
+	}
+	rows.Close()
+	for _, imageURL := range images {
+		s.removeStoredObject(ctx, imageURL)
+	}
+	result := DeleteResult{Deleted: []string{}, Skipped: []string{}}
+	for _, id := range ids {
+		if gone[id] {
+			result.Deleted = append(result.Deleted, id)
+		} else {
+			result.Skipped = append(result.Skipped, id)
+		}
+	}
+	return result, nil
+}
+
+func deleteError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return errPromotionUsed
+	}
+	return err
+}
+
+func (s *AdminService) DeleteOne(ctx context.Context, id string) error {
+	result, err := s.DeleteMany(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	if len(result.Deleted) == 1 {
+		return nil
+	}
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM promotions WHERE public_id = $1)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return platform.ErrNotFound
+	}
+	return errPromotionUsed
+}
+
+func (h *AdminHandler) deleteOne(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteOne(c.Request.Context(), id); err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *AdminHandler) deleteMany(c *gin.Context) {
+	var input DeleteInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(input.IDs))
+	for _, raw := range input.IDs {
+		id, ok := platform.ParsePublicID(raw)
+		if !ok {
+			platform.Fail(c, platform.InvalidRequest(gin.H{"ids": "every id must be a promotion id"}))
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	result, err := h.service.DeleteMany(c.Request.Context(), ids)
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	platform.OK(c, http.StatusOK, result)
 }

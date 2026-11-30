@@ -786,6 +786,19 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /admin/promotions/delete:
+    post:
+      tags: [Promotions]
+      summary: Delete several promotions at once
+      description: Deletes the promotions no booking ever used, banner and banner image included. The others are left alone and come back in `skipped`, together with any id that does not exist; switch those off instead.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionDeleteRequest'}}}}
+      responses:
+        '200': {description: What was deleted and what was left, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionDeleteResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/promotions/{id}:
     get:
       tags: [Promotions]
@@ -812,10 +825,23 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [Promotions]
+      summary: Delete a promotion that no booking used
+      description: Removes the promotion with its banner and banner image. A promotion that any booking used is refused with 409 `promotion_used`; switch it off instead.
+      x-permission: promotion.manage
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     put:
       tags: [Promotions]
       summary: Replace a promotion
-      description: Bookings that already used the promotion keep the discount they got. Set `status` to `inactive` to stop it; a promotion is never deleted.
+      description: Bookings that already used the promotion keep the discount they got. Set `status` to `inactive` to stop it.
       x-permission: promotion.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
@@ -1451,6 +1477,21 @@ components:
       properties:
         data: {type: array, items: {$ref: '#/components/schemas/AdminPromotion'}}
         meta: {$ref: '#/components/schemas/Meta'}
+    PromotionDeleteRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}
+    PromotionDeleteResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [deleted, skipped]
+          properties:
+            deleted: {type: array, items: {type: string, format: uuid}}
+            skipped: {type: array, items: {type: string, format: uuid}}
     PromotionRequest:
       type: object
       required: [name, discount_type, discount_value]

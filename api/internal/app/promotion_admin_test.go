@@ -427,3 +427,46 @@ func bannerJPEG(width, height int) []byte {
 	_ = jpeg.Encode(&out, image.NewRGBA(image.Rect(0, 0, width, height)), nil)
 	return out.Bytes()
 }
+
+func TestDeletingPromotions(t *testing.T) {
+	reset(t)
+	_, token := newSuperadmin(t)
+	_, customer := newUser(t, "budi@example.com", "customer")
+	carID := newCar(t, "avanza", 300000, 100000)
+	unused := createPromotion(t, token, map[string]any{"name": "Spare"}).str("data", "id")
+	withBanner := promotionWithBanner(t, token)
+	newPromotion(t, promoSpec{code: "USED", name: "Used", value: 50})
+	used := call(t, "GET", promotionsPath+"?q=USED", token, nil).str("data", 0, "id")
+	expectStatus(t, bookWith(t, customer, carID, 10, 12, "USED", ""), 201)
+
+	t.Run("one promotion nobody used", func(t *testing.T) {
+		expectStatus(t, call(t, "DELETE", promotionsPath+"/"+unused, token, nil), 204)
+		expectError(t, call(t, "GET", promotionsPath+"/"+unused, token, nil), 404, "not_found")
+		expectError(t, call(t, "DELETE", promotionsPath+"/"+unused, token, nil), 404, "not_found")
+	})
+	t.Run("a promotion a booking used is refused", func(t *testing.T) {
+		expectError(t, call(t, "DELETE", promotionsPath+"/"+used, token, nil), 409, "promotion_used")
+		expectStatus(t, call(t, "GET", promotionsPath+"/"+used, token, nil), 200)
+	})
+	t.Run("several at once leave the used ones", func(t *testing.T) {
+		other := createPromotion(t, token, map[string]any{"name": "Other"}).str("data", "id")
+		missing := "00000000-0000-0000-0000-000000000000"
+		r := call(t, "POST", promotionsPath+"/delete", token, map[string]any{"ids": []string{withBanner, used, other, other, missing}})
+		expectStatus(t, r, 200)
+		eq(t, len(r.get("data", "deleted").([]any)), 2, "deleted")
+		eq(t, len(r.get("data", "skipped").([]any)), 2, "skipped")
+		eq(t, r.str("data", "skipped", 0), used, "the used one is skipped")
+		eq(t, scalar[int](t, "SELECT count(*) FROM promotions"), 1, "only the used promotion is left")
+		eq(t, scalar[int](t, "SELECT count(*) FROM promotion_banners"), 0, "the banner goes with its promotion")
+	})
+	t.Run("a bad request", func(t *testing.T) {
+		expectError(t, call(t, "POST", promotionsPath+"/delete", token, map[string]any{"ids": []string{}}), 400, "invalid_request")
+		expectError(t, call(t, "POST", promotionsPath+"/delete", token, map[string]any{"ids": []string{"nope"}}), 400, "invalid_request")
+		expectError(t, call(t, "POST", promotionsPath+"/delete", token, map[string]any{}), 400, "invalid_request")
+	})
+	t.Run("forbidden to the others", func(t *testing.T) {
+		_, admin := newUser(t, "admin@example.com", "admin")
+		expectError(t, call(t, "DELETE", promotionsPath+"/"+used, admin, nil), 403, "forbidden")
+		expectError(t, call(t, "POST", promotionsPath+"/delete", admin, map[string]any{"ids": []string{used}}), 403, "forbidden")
+	})
+}
