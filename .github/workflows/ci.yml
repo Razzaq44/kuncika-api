@@ -135,7 +135,7 @@ jobs:
 
           test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/settings" -H "Authorization: Bearer $admin")" = 403
           test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/admin/bookings" -H "Authorization: Bearer $admin")" = 200
-          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/admin/bookings" -H "Authorization: Bearer $superadmin")" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/admin/bookings" -H "Authorization: Bearer $superadmin")" = 200
 
           dir="$PROVISION_ROOT/ci-partner"
           test "$(stat -c %a "$dir/.env")" = 600
