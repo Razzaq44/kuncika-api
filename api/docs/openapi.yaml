@@ -795,11 +795,22 @@ paths:
         '204': {description: Reset}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/access-log:
+    get:
+      tags: [Permissions]
+      summary: Recent changes to permissions and site colors
+      description: The latest 50 changes, newest first, with who made each one. A permission change lists the keys it added and removed; a color change says whether the colors were saved or reset.
+      x-permission: permission.manage
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The entries, content: {application/json: {schema: {$ref: '#/components/schemas/AccessLogResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/permissions:
     get:
       tags: [Permissions]
       summary: What each staff role may do
-      description: Every staff permission with a label and a group, and for each role the keys it holds. The superadmin row is locked and holds every permission.
+      description: Every staff permission with a label and a group, and for each role the keys it holds. The superadmin row is listed last and can be edited like the others, except that it always keeps `permission.manage`.
       x-permission: permission.manage
       security: [{bearerAuth: []}]
       responses:
@@ -810,11 +821,11 @@ paths:
     put:
       tags: [Permissions]
       summary: Replace what a role may do
-      description: Only `admin` and `management` can be edited (404 for any other role). The list replaces the role's permissions and takes effect at once on this server. `permission.manage` is never grantable. A role may end up with none.
+      description: Only the staff roles `admin`, `management` and `superadmin` can be edited (404 for any other role). The superadmin always keeps `permission.manage`, so nobody can lock themselves out. The list replaces the role's permissions and takes effect at once on this server. `permission.manage` is never grantable. A role may end up with none.
       x-permission: permission.manage
       security: [{bearerAuth: []}]
       parameters:
-        - {name: role, in: path, required: true, schema: {type: string, enum: [admin, management]}}
+        - {name: role, in: path, required: true, schema: {type: string, enum: [admin, management, superadmin]}}
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PermissionRoleRequest'}}}}
       responses:
         '200': {description: The role, content: {application/json: {schema: {$ref: '#/components/schemas/PermissionRoleResponse'}}}}
@@ -1598,11 +1609,10 @@ components:
         group: {type: string}
     PermissionRole:
       type: object
-      required: [role, name, locked, permissions]
+      required: [role, name, permissions]
       properties:
         role: {type: string, enum: [admin, management, superadmin]}
         name: {type: string}
-        locked: {type: boolean, description: "True for the superadmin, whose permissions cannot be edited."}
         permissions: {type: array, items: {type: string}}
     PermissionMatrixResponse:
       type: object
@@ -1620,6 +1630,16 @@ components:
       properties:
         permissions: {type: array, items: {type: string}}
     PermissionRoleResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/PermissionRole'}}}
+    AccessLogEntry:
+      type: object
+      required: [kind, target, detail, changed_by, changed_at]
+      properties:
+        kind: {type: string, enum: [permissions, theme]}
+        target: {type: string, description: 'The role, or site for the colors'}
+        detail: {type: object, additionalProperties: true}
+        changed_by: {type: string}
+        changed_at: {type: string, format: date-time}
+    AccessLogResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/AccessLogEntry'}}}}
     PromotionDeleteRequest:
       type: object
       required: [ids]

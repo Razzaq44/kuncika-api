@@ -37,7 +37,7 @@ var StaffPermissions = []PermissionInfo{
 
 const LockedPermission = "permission.manage"
 
-var EditableRoles = []string{"admin", "management"}
+var EditableRoles = []string{"admin", "management", "superadmin"}
 
 var (
 	permissionMu    sync.RWMutex
@@ -67,6 +67,7 @@ var (
 			"report.revenue.read",
 			"report.fleet.read",
 		},
+		"superadmin": StaffPermissionKeys(),
 	}
 )
 
@@ -81,23 +82,24 @@ func StaffPermissionKeys() []string {
 func SetRolePermissions(role string, permissions []string) {
 	permissionMu.Lock()
 	defer permissionMu.Unlock()
-	rolePermissions[role] = slices.Clone(permissions)
+	rolePermissions[role] = withOwnerKey(role, slices.Clone(permissions))
 }
 
 func PermissionsFor(role string) []string {
-	if role == "superadmin" {
-		return StaffPermissionKeys()
-	}
 	permissionMu.RLock()
 	defer permissionMu.RUnlock()
-	return slices.Clone(rolePermissions[role])
+	return withOwnerKey(role, slices.Clone(rolePermissions[role]))
 }
 
 func HasPermission(role, permission string) bool {
-	if role == "superadmin" {
-		return slices.ContainsFunc(StaffPermissions, func(info PermissionInfo) bool { return info.Key == permission })
-	}
 	permissionMu.RLock()
 	defer permissionMu.RUnlock()
-	return slices.Contains(rolePermissions[role], permission)
+	return slices.Contains(withOwnerKey(role, rolePermissions[role]), permission)
+}
+
+func withOwnerKey(role string, permissions []string) []string {
+	if role == "superadmin" && !slices.Contains(permissions, LockedPermission) {
+		return append(permissions, LockedPermission)
+	}
+	return permissions
 }

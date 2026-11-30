@@ -105,12 +105,17 @@ func (s *Service) Save(ctx context.Context, userID int64, input Input) (*Theme, 
 		base, tokens, userID); err != nil {
 		return nil, err
 	}
+	if err := s.audit(ctx, userID, "saved", base); err != nil {
+		return nil, err
+	}
 	return s.Get(ctx)
 }
 
-func (s *Service) Reset(ctx context.Context) error {
-	_, err := s.db.Exec(ctx, `DELETE FROM site_theme`)
-	return err
+func (s *Service) Reset(ctx context.Context, userID int64) error {
+	if _, err := s.db.Exec(ctx, `DELETE FROM site_theme`); err != nil {
+		return err
+	}
+	return s.audit(ctx, userID, "reset", nil)
 }
 
 func validate(input Input) error {
@@ -231,9 +236,18 @@ func (h *Handler) save(c *gin.Context) {
 }
 
 func (h *Handler) reset(c *gin.Context) {
-	if err := h.service.Reset(c.Request.Context()); err != nil {
+	if err := h.service.Reset(c.Request.Context(), platform.CurrentUser(c).ID); err != nil {
 		platform.Fail(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (s *Service) audit(ctx context.Context, userID int64, action string, base []byte) error {
+	detail, _ := json.Marshal(map[string]any{"action": action, "base": json.RawMessage(base)})
+	if base == nil {
+		detail, _ = json.Marshal(map[string]any{"action": action})
+	}
+	_, err := s.db.Exec(ctx, `INSERT INTO access_audit (kind, target, detail, changed_by) VALUES ('theme', 'site', $1, $2)`, detail, userID)
+	return err
 }
