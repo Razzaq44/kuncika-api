@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
+	"log"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"go-rent/api/docs"
+	"go-rent/api/internal/access"
 	"go-rent/api/internal/auth"
 	"go-rent/api/internal/booking"
 	"go-rent/api/internal/car"
@@ -19,6 +22,7 @@ import (
 	"go-rent/api/internal/promotion"
 	"go-rent/api/internal/report"
 	"go-rent/api/internal/settings"
+	"go-rent/api/internal/theme"
 )
 
 const loginLockoutWindow = 15 * time.Minute
@@ -78,6 +82,12 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 		WithNotifier(notifier).WithCommission(commissionRules{settings: settingsService})
 	payment.NewHandler(paymentService).RegisterRoutes(public, authed, writeLimit)
 
+	accessService := access.NewService(pool)
+	if err := accessService.Load(context.Background()); err != nil {
+		log.Printf("role permissions not loaded, the built-in defaults stay in force: %v", err)
+	}
+	access.NewHandler(accessService).RegisterRoutes(authed, writeLimit)
+	theme.NewHandler(theme.NewService(pool)).RegisterRoutes(public, authed, writeLimit)
 	settingsHandler := settings.NewHandler(settingsService)
 	settingsHandler.RegisterRoutes(authed, writeLimit)
 	promotionAdmin := promotion.NewAdminHandler(promotion.NewAdminService(pool, photoStorage(config)))

@@ -1,45 +1,103 @@
 package platform
 
-import "slices"
+import (
+	"slices"
+	"sync"
+)
 
-var rolePermissions = map[string][]string{
-	"customer": {
-		"booking.create",
-		"booking.read_own",
-		"booking.cancel_own",
-		"payment.create_own",
-	},
-	"admin": {
-		"car.read",
-		"car.write",
-		"driver.read",
-		"driver.write",
-		"booking.read",
-		"booking.pickup",
-		"booking.return",
-		"booking.complete",
-		"booking.cancel",
-		"refund.override",
-		"booking.reassign_driver",
-		"maintenance.write",
-		"driver_block.write",
-	},
-	"management": {
-		"report.revenue.read",
-		"report.fleet.read",
-	},
-	"superadmin": {
-		"settings.manage",
-		"promotion.manage",
-		"commission.read",
-		"commission.bill",
-	},
+type PermissionInfo struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Group string `json:"group"`
+}
+
+var StaffPermissions = []PermissionInfo{
+	{"booking.read", "See bookings", "Bookings"},
+	{"booking.pickup", "Record a pickup", "Bookings"},
+	{"booking.return", "Record a return", "Bookings"},
+	{"booking.complete", "Complete a booking", "Bookings"},
+	{"booking.cancel", "Cancel a booking", "Bookings"},
+	{"booking.reassign_driver", "Change the driver of a booking", "Bookings"},
+	{"refund.override", "Set a refund amount by hand", "Bookings"},
+	{"car.read", "See cars", "Fleet"},
+	{"car.write", "Add and edit cars and photos", "Fleet"},
+	{"maintenance.write", "Block a car for maintenance", "Fleet"},
+	{"driver.read", "See drivers", "Fleet"},
+	{"driver.write", "Add and edit drivers", "Fleet"},
+	{"driver_block.write", "Block a driver", "Fleet"},
+	{"promotion.manage", "Manage promotions and banners", "Marketing"},
+	{"report.revenue.read", "See the revenue report", "Reports"},
+	{"report.fleet.read", "See the fleet report", "Reports"},
+	{"commission.read", "See commission", "Money"},
+	{"commission.bill", "Issue commission statements", "Money"},
+	{"settings.manage", "Change the business settings", "Settings"},
+	{"appearance.manage", "Change the colors of the site", "Settings"},
+	{"permission.manage", "Change what each role may do", "Settings"},
+}
+
+const LockedPermission = "permission.manage"
+
+var EditableRoles = []string{"admin", "management"}
+
+var (
+	permissionMu    sync.RWMutex
+	rolePermissions = map[string][]string{
+		"customer": {
+			"booking.create",
+			"booking.read_own",
+			"booking.cancel_own",
+			"payment.create_own",
+		},
+		"admin": {
+			"car.read",
+			"car.write",
+			"driver.read",
+			"driver.write",
+			"booking.read",
+			"booking.pickup",
+			"booking.return",
+			"booking.complete",
+			"booking.cancel",
+			"refund.override",
+			"booking.reassign_driver",
+			"maintenance.write",
+			"driver_block.write",
+		},
+		"management": {
+			"report.revenue.read",
+			"report.fleet.read",
+		},
+	}
+)
+
+func StaffPermissionKeys() []string {
+	keys := make([]string, len(StaffPermissions))
+	for index, info := range StaffPermissions {
+		keys[index] = info.Key
+	}
+	return keys
+}
+
+func SetRolePermissions(role string, permissions []string) {
+	permissionMu.Lock()
+	defer permissionMu.Unlock()
+	rolePermissions[role] = slices.Clone(permissions)
 }
 
 func PermissionsFor(role string) []string {
+	if role == "superadmin" {
+		return StaffPermissionKeys()
+	}
+	permissionMu.RLock()
+	defer permissionMu.RUnlock()
 	return slices.Clone(rolePermissions[role])
 }
 
 func HasPermission(role, permission string) bool {
+	if role == "superadmin" {
+		return slices.ContainsFunc(StaffPermissions, func(info PermissionInfo) bool { return info.Key == permission })
+	}
+	permissionMu.RLock()
+	defer permissionMu.RUnlock()
 	return slices.Contains(rolePermissions[role], permission)
 }

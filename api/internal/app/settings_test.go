@@ -59,9 +59,9 @@ func TestSettingsAreSuperadminOnly(t *testing.T) {
 		expectStatus(t, call(t, "GET", settingsPath, superadmin, nil), 200)
 		expectStatus(t, call(t, "PUT", settingsPath, superadmin, body), 200)
 	})
-	t.Run("the superadmin cannot use the back office", func(t *testing.T) {
-		expectError(t, call(t, "GET", "/admin/bookings", superadmin, nil), 403, "forbidden")
-		expectError(t, call(t, "GET", "/reports/summary?from=2026-01-01&to=2026-02-01", superadmin, nil), 403, "forbidden")
+	t.Run("the superadmin may also use the back office", func(t *testing.T) {
+		expectStatus(t, call(t, "GET", "/admin/bookings", superadmin, nil), 200)
+		expectStatus(t, call(t, "GET", "/reports/summary?from=2026-01-01&to=2026-02-01", superadmin, nil), 200)
 	})
 }
 
