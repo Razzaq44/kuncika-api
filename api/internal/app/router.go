@@ -91,6 +91,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	theme.NewHandler(theme.NewService(pool)).RegisterRoutes(public, authed, writeLimit)
 	settingsHandler := settings.NewHandler(settingsService)
 	settingsHandler.RegisterRoutes(authed, writeLimit)
+	settingsHandler.RegisterPublicRoutes(public)
 	promotionAdmin := promotion.NewAdminHandler(promotion.NewAdminService(pool, photoStorage(config)))
 	promotionAdmin.RegisterRoutes(authed, writeLimit)
 	promotionAdmin.RegisterPublicRoutes(public)

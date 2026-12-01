@@ -467,3 +467,31 @@ func jsonValue(value any) any {
 	}
 	return value
 }
+
+func TestBusinessProfileIsPublicAndFollowsTheSettings(t *testing.T) {
+	resetDefaults(t)
+	_, token := newSuperadmin(t)
+
+	empty := call(t, "GET", "/business", "", nil)
+	expectStatus(t, empty, 200)
+	for _, field := range []string{"name", "address", "phone", "email"} {
+		if empty.get("data", field) != nil {
+			t.Fatalf("%s is null until the partner fills it: %v", field, empty.get("data"))
+		}
+	}
+
+	expectStatus(t, setSetting(t, token, map[string]any{"general.partner_name": "  Acme Rentals ", "general.phone": "0811 2222", "general.email": "hello@acme.example"}), 200)
+	filled := call(t, "GET", "/business", "", nil)
+	expectStatus(t, filled, 200)
+	eq(t, filled.str("data", "name"), "Acme Rentals", "the name is trimmed")
+	eq(t, filled.str("data", "phone"), "0811 2222", "phone")
+	eq(t, filled.str("data", "email"), "hello@acme.example", "email")
+	if filled.get("data", "address") != nil {
+		t.Fatal("an empty setting stays null")
+	}
+
+	expectStatus(t, setSetting(t, token, map[string]any{"general.partner_name": ""}), 200)
+	if call(t, "GET", "/business", "", nil).get("data", "name") != nil {
+		t.Fatal("clearing the name brings back the product name")
+	}
+}

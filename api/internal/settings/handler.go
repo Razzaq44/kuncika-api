@@ -2,6 +2,7 @@ package settings
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -42,4 +43,30 @@ func (h *Handler) update(c *gin.Context) {
 		return
 	}
 	platform.OK(c, http.StatusOK, list)
+}
+
+func (h *Handler) RegisterPublicRoutes(public *gin.RouterGroup) {
+	public.GET("/business", h.business)
+}
+
+type businessProfile struct {
+	Name    *string `json:"name"`
+	Address *string `json:"address"`
+	Phone   *string `json:"phone"`
+	Email   *string `json:"email"`
+}
+
+func (h *Handler) business(c *gin.Context) {
+	values, err := h.service.Values(c.Request.Context())
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	filled := func(key string) *string {
+		if text := strings.TrimSpace(values.Text(key)); text != "" {
+			return &text
+		}
+		return nil
+	}
+	platform.OK(c, http.StatusOK, businessProfile{Name: filled(KeyPartnerName), Address: filled(KeyPartnerAddress), Phone: filled(KeyPartnerPhone), Email: filled(KeyPartnerEmail)})
 }

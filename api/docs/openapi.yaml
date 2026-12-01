@@ -868,6 +868,17 @@ paths:
       security: []
       responses:
         '200': {description: The tokens, content: {application/json: {schema: {$ref: '#/components/schemas/PublicThemeResponse'}}}}
+  /business:
+    get:
+      tags: [Settings]
+      summary: The business profile the storefront shows
+      description: |
+        Public. The business name, address, phone and contact email the partner entered under General in the back office
+        (the settings `general.partner_name`, `general.address`, `general.phone` and `general.email`). A field the partner
+        left empty is null; the storefront then falls back to the product name.
+      security: []
+      responses:
+        '200': {description: The profile, content: {application/json: {schema: {$ref: '#/components/schemas/BusinessResponse'}}}}
   /admin/theme:
     get:
       tags: [Theme]
@@ -2423,6 +2434,15 @@ components:
           minProperties: 1
           additionalProperties: {oneOf: [{type: integer}, {type: string}]}
           example: {booking.max_rental_days: 14, booking.code_prefix: ACME}
+    BusinessProfile:
+      type: object
+      required: [name, address, phone, email]
+      properties:
+        name: {type: string, nullable: true}
+        address: {type: string, nullable: true}
+        phone: {type: string, nullable: true}
+        email: {type: string, nullable: true}
+    BusinessResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/BusinessProfile'}}}
     CommissionRate:
       type: object
       required: [payment_type, label, mdr_bps, commission_bps]
