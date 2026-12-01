@@ -26,6 +26,7 @@ var StaffPermissions = []PermissionInfo{
 	{"driver.write", "Add and edit drivers", "Fleet"},
 	{"driver_block.write", "Block a driver", "Fleet"},
 	{"promotion.manage", "Manage promotions and banners", "Marketing"},
+	{"voucher.manage", "Manage vouchers", "Marketing"},
 	{"report.revenue.read", "See the revenue report", "Reports"},
 	{"report.fleet.read", "See the fleet report", "Reports"},
 	{"commission.read", "See commission", "Money"},

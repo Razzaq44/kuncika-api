@@ -66,3 +66,16 @@ func CurrentUser(c *gin.Context) AuthUser {
 	authUser, _ := user.(AuthUser)
 	return authUser
 }
+
+func RequireAny(permissions ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		role := CurrentUser(c).Role
+		for _, permission := range permissions {
+			if HasPermission(role, permission) {
+				c.Next()
+				return
+			}
+		}
+		Fail(c, ErrForbidden)
+	}
+}

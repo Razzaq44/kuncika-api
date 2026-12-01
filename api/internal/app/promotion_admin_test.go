@@ -161,7 +161,7 @@ func TestListingAndReadingPromotions(t *testing.T) {
 func TestReplacingAPromotion(t *testing.T) {
 	resetDefaults(t)
 	_, token := newSuperadmin(t)
-	created := createPromotion(t, token, map[string]any{"code": "OLD", "min_days": 3, "category": "mpv", "ends_at": time.Now().Add(48 * time.Hour).Format(time.RFC3339)})
+	created := createPromotion(t, token, map[string]any{"min_days": 3, "category": "mpv", "ends_at": time.Now().Add(48 * time.Hour).Format(time.RFC3339)})
 	id := created.str("data", "id")
 
 	r := call(t, "PUT", promotionsPath+"/"+id, token, promotionBody(map[string]any{"name": "Renamed", "discount_type": "fixed", "discount_value": 75000, "status": "inactive"}))
@@ -170,7 +170,7 @@ func TestReplacingAPromotion(t *testing.T) {
 	eq(t, r.str("data", "discount_type"), "fixed", "type")
 	eq(t, r.num("data", "discount_value"), 75000, "value")
 	eq(t, r.str("data", "status"), "inactive", "status")
-	if r.get("data", "code") != nil || r.get("data", "min_days") != nil || r.get("data", "category") != nil || r.get("data", "ends_at") != nil {
+	if r.get("data", "min_days") != nil || r.get("data", "category") != nil || r.get("data", "ends_at") != nil {
 		t.Fatalf("a replace clears what it leaves out: %v", r.get("data"))
 	}
 	t.Run("it keeps its banner", func(t *testing.T) {

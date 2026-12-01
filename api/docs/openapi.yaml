@@ -803,7 +803,7 @@ paths:
     put:
       tags: [Theme]
       summary: Save the theme
-      description: "Replaces the saved theme. Every token of both themes must be a #RRGGBB color and the pairs that carry text must be readable (4.5 to 1 for text, 3 to 1 for a button edge or a field border), otherwise 400 with the failing pairs in `details.contrast`."
+      description: "Replaces the saved theme. Every token of both themes must be a #RRGGBB color and the pairs that carry text must be readable (4.5 to 1 for text, 3 to 1 for a button edge, a field border, and the brand color against the page and against a card), otherwise 400 with the failing pairs in `details.contrast`."
       x-permission: appearance.manage
       security: [{bearerAuth: []}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ThemeRequest'}}}}
@@ -884,11 +884,14 @@ paths:
   /admin/promotions:
     get:
       tags: [Promotions]
-      summary: All promotions and vouchers, newest first
-      description: Each item says whether it is `live` now and carries its banner, if it has one.
-      x-permission: promotion.manage
+      summary: Promotions and vouchers, newest first
+      description: |
+        A voucher is a promotion with a code; a promotion without one applies automatically. The two are managed with two permissions: `promotion.manage` for promotions and `voucher.manage` for vouchers. Every operation here needs one of them, and what it may touch follows the permission: a list without `kind` returns what the caller may manage, one by id answers 403 for the other kind, a create is a voucher when it carries a code, and a replace may not change the kind.
+        Each item says whether it is `live` now, whether it is a flash sale, and carries its banner, if it has one.
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters:
+        - {name: kind, in: query, description: "Only promotions (no code) or only vouchers (with a code); 403 when the caller may not manage that kind.", schema: {type: string, enum: [promotion, voucher]}}
         - {name: status, in: query, schema: {$ref: '#/components/schemas/ActiveStatus'}}
         - {name: q, in: query, description: "Case-insensitive match on name or code.", schema: {type: string, maxLength: 100}}
         - {$ref: '#/components/parameters/Page'}
@@ -901,7 +904,7 @@ paths:
     post:
       tags: [Promotions]
       summary: Create a promotion or a voucher
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionRequest'}}}}
       responses:
@@ -916,7 +919,7 @@ paths:
       tags: [Promotions]
       summary: Delete several promotions at once
       description: Deletes the promotions no booking ever used, banner and banner image included. The others are left alone and come back in `skipped`, together with any id that does not exist; switch those off instead.
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionDeleteRequest'}}}}
       responses:
@@ -928,7 +931,7 @@ paths:
     get:
       tags: [Promotions]
       summary: One promotion with its banner
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
@@ -940,7 +943,7 @@ paths:
       tags: [Promotions]
       summary: Switch a promotion on or off
       description: Sets only `status`. An inactive promotion gives no discount to new bookings and its banner leaves the storefront; bookings already made keep what they got.
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionStatusRequest'}}}}
@@ -954,7 +957,7 @@ paths:
       tags: [Promotions]
       summary: Delete a promotion that no booking used
       description: Removes the promotion with its banner and banner image. A promotion that any booking used is refused with 409 `promotion_used`; switch it off instead.
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
@@ -967,7 +970,7 @@ paths:
       tags: [Promotions]
       summary: Replace a promotion
       description: Bookings that already used the promotion keep the discount they got. Set `status` to `inactive` to stop it.
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionRequest'}}}}
@@ -984,7 +987,7 @@ paths:
       tags: [Promotions]
       summary: Set the promotion's banner
       description: A promotion has at most one banner. It shows on the storefront while its own `status` is `active` and the promotion is live.
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionBannerRequest'}}}}
@@ -998,7 +1001,7 @@ paths:
     delete:
       tags: [Promotions]
       summary: Remove the promotion's banner
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
@@ -1017,7 +1020,7 @@ paths:
         1600 x 500 px is the standard. Any other shape answers `400 invalid_request`. A phone crops the sides, so keep what matters in the middle.
         The banner must exist first (`409 banner_missing`). A new image replaces the old one, which is deleted from storage.
         Errors: `413 file_too_large`, `502 storage_error`, `503 storage_unavailable`.
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       requestBody:
@@ -1040,7 +1043,7 @@ paths:
     delete:
       tags: [Promotions]
       summary: Remove the banner image
-      x-permission: promotion.manage
+      x-permission: promotion.manage|voucher.manage
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses:
@@ -1578,7 +1581,7 @@ components:
         image_url: {type: string, nullable: true, description: "The banner image (JPEG or PNG, up to 5 MB, 16:5, 1600 x 500 px is the standard), set with POST .../banner/image; null when it has none."}
     AdminPromotion:
       type: object
-      required: [id, code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status, redeemed, live, banner, created_at]
+      required: [id, code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status, flash_sale, redeemed, live, banner, created_at]
       properties:
         id: {type: string, format: uuid}
         code: {type: string, nullable: true, description: A voucher code; null means the promotion applies automatically.}
@@ -1592,6 +1595,7 @@ components:
         car_id: {type: string, format: uuid, nullable: true}
         category: {type: string, nullable: true, enum: [city, sedan, suv, mpv, luxury, null]}
         status: {$ref: '#/components/schemas/ActiveStatus'}
+        flash_sale: {type: boolean, description: A promotion for a limited time and quota; never a voucher.}
         redeemed: {type: integer, description: Bookings that currently hold or used this promotion.}
         live: {type: boolean, description: "True when the promotion is active, started, not ended and not used up."}
         banner: {allOf: [{$ref: '#/components/schemas/AdminPromotionBanner'}], nullable: true}
@@ -1626,13 +1630,15 @@ components:
       type: object
       required: [base, tokens]
       properties:
-        base: {$ref: '#/components/schemas/ThemeBase'}
+        base: {$ref: '#/components/schemas/ThemeBase', description: The five colors chosen for the light theme.}
+        base_dark: {allOf: [{$ref: '#/components/schemas/ThemeBase'}], nullable: true, description: "The five colors chosen for the dark theme; left out when the dark theme was only worked out from the light one."}
         tokens: {$ref: '#/components/schemas/ThemeTokens'}
     Theme:
       type: object
-      required: [base, tokens, updated_at]
+      required: [base, base_dark, tokens, updated_at]
       properties:
         base: {$ref: '#/components/schemas/ThemeBase'}
+        base_dark: {allOf: [{$ref: '#/components/schemas/ThemeBase'}], nullable: true}
         tokens: {$ref: '#/components/schemas/ThemeTokens'}
         updated_at: {type: string, format: date-time}
     ThemeResponse:
@@ -1759,6 +1765,7 @@ components:
         car_id: {type: string, format: uuid, nullable: true, description: One car; not together with a category.}
         category: {type: string, nullable: true, enum: [city, sedan, suv, mpv, luxury, null]}
         status: {$ref: '#/components/schemas/ActiveStatus'}
+        flash_sale: {type: boolean, description: "Default false. A flash sale needs an end time and a quota (max_redemptions) and cannot carry a code."}
     PromotionStatusRequest:
       type: object
       required: [status]

@@ -74,6 +74,7 @@ type Admin struct {
 	CarID          *string      `json:"car_id"`
 	Category       *string      `json:"category"`
 	Status         string       `json:"status"`
+	FlashSale      bool         `json:"flash_sale"`
 	Redeemed       int          `json:"redeemed"`
 	Live           bool         `json:"live"`
 	Banner         *AdminBanner `json:"banner"`
@@ -81,6 +82,7 @@ type Admin struct {
 }
 
 type AdminListQuery struct {
+	Kind    *string `form:"kind" binding:"omitempty,oneof=promotion voucher"`
 	Status  *string `form:"status" binding:"omitempty,oneof=active inactive"`
 	Query   *string `form:"q" binding:"omitempty,max=100"`
 	Page    int     `form:"page,default=1" binding:"gte=1"`
@@ -99,6 +101,7 @@ type AdminInput struct {
 	CarID          *string    `json:"car_id"`
 	Category       *string    `json:"category" binding:"omitempty,oneof=city sedan suv mpv luxury"`
 	Status         *string    `json:"status" binding:"omitempty,oneof=active inactive"`
+	FlashSale      *bool      `json:"flash_sale"`
 }
 
 type BannerInput struct {
@@ -133,7 +136,7 @@ func NewAdminService(db *pgxpool.Pool, storage Storage) *AdminService {
 }
 
 const adminColumns = `p.public_id::text, p.code, p.name, p.discount_type, p.discount_value, p.starts_at, p.ends_at, p.max_redemptions,
-	p.min_days, (SELECT c.public_id::text FROM cars c WHERE c.id = p.car_id), p.category, p.status,
+	p.min_days, (SELECT c.public_id::text FROM cars c WHERE c.id = p.car_id), p.category, p.status, p.flash_sale,
 	(SELECT count(*)::int FROM bookings rb WHERE rb.promotion_id = p.id AND rb.status NOT IN ('cancelled', 'expired')
 	  AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now())),
 	(` + ActiveNow + `) AS live,
@@ -146,7 +149,7 @@ func scanAdmin(row pgx.Row) (Admin, error) {
 		position                                       *int
 	}
 	err := row.Scan(&item.ID, &item.Code, &item.Name, &item.DiscountType, &item.DiscountValue, &item.StartsAt, &item.EndsAt,
-		&item.MaxRedemptions, &item.MinDays, &item.CarID, &item.Category, &item.Status, &item.Redeemed, &item.Live,
+		&item.MaxRedemptions, &item.MinDays, &item.CarID, &item.Category, &item.Status, &item.FlashSale, &item.Redeemed, &item.Live,
 		&banner.title, &banner.text, &banner.link, &banner.linkLabel, &banner.position, &banner.status, &banner.imageURL, &item.CreatedAt)
 	if err != nil {
 		return Admin{}, err
@@ -157,16 +160,17 @@ func scanAdmin(row pgx.Row) (Admin, error) {
 	return item, nil
 }
 
-func (s *AdminService) List(ctx context.Context, query AdminListQuery) ([]Admin, int, error) {
+func (s *AdminService) List(ctx context.Context, query AdminListQuery, kinds Kinds) ([]Admin, int, error) {
 	var total int
-	args := []any{query.Status, query.Query}
-	where := ` WHERE ($1::text IS NULL OR p.status = $1) AND ($2::text IS NULL OR p.name ILIKE '%' || $2 || '%' OR p.code ILIKE '%' || $2 || '%')`
+	args := []any{query.Status, query.Query, kinds.Promotions, kinds.Vouchers}
+	where := ` WHERE ($1::text IS NULL OR p.status = $1) AND ($2::text IS NULL OR p.name ILIKE '%' || $2 || '%' OR p.code ILIKE '%' || $2 || '%')
+		AND ((p.code IS NULL AND $3::boolean) OR (p.code IS NOT NULL AND $4::boolean))`
 	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM promotions p`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.db.Query(ctx,
 		`SELECT `+adminColumns+` FROM promotions p LEFT JOIN promotion_banners b ON b.promotion_id = p.id`+where+
-			` ORDER BY p.id DESC LIMIT $3 OFFSET $4`, append(args, query.PerPage, (query.Page-1)*query.PerPage)...)
+			` ORDER BY p.id DESC LIMIT $5 OFFSET $6`, append(args, query.PerPage, (query.Page-1)*query.PerPage)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -215,6 +219,16 @@ func validate(input *AdminInput) error {
 	if input.CarID != nil && input.Category != nil {
 		return platform.InvalidRequest(gin.H{"category": "a promotion applies to one car or one category, not both"})
 	}
+	if input.FlashSale != nil && *input.FlashSale {
+		switch {
+		case input.Code != nil:
+			return platform.InvalidRequest(gin.H{"flash_sale": "a voucher cannot be a flash sale"})
+		case input.EndsAt == nil:
+			return platform.InvalidRequest(gin.H{"ends_at": "a flash sale needs an end time"})
+		case input.MaxRedemptions == nil:
+			return platform.InvalidRequest(gin.H{"max_redemptions": "a flash sale needs a quota"})
+		}
+	}
 	if input.CarID != nil {
 		id, ok := platform.ParsePublicID(*input.CarID)
 		if !ok {
@@ -237,19 +251,20 @@ func (s *AdminService) write(ctx context.Context, id string, input AdminInput, c
 	if input.StartsAt != nil {
 		startsAt = *input.StartsAt
 	}
-	args := []any{input.Code, input.Name, input.DiscountType, input.DiscountValue, startsAt, input.EndsAt, input.MaxRedemptions, input.MinDays, input.CarID, input.Category, status}
+	flashSale := input.FlashSale != nil && *input.FlashSale
+	args := []any{input.Code, input.Name, input.DiscountType, input.DiscountValue, startsAt, input.EndsAt, input.MaxRedemptions, input.MinDays, input.CarID, input.Category, status, flashSale}
 	var publicID string
 	var err error
 	if create {
 		err = s.db.QueryRow(ctx,
-			`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status)
-			 SELECT $1, $2, $3, $4, $5, $6, $7, $8, c.id, $10, $11 FROM (SELECT 1) one LEFT JOIN cars c ON c.public_id = $9::uuid
+			`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status, flash_sale)
+			 SELECT $1, $2, $3, $4, $5, $6, $7, $8, c.id, $10, $11, $12 FROM (SELECT 1) one LEFT JOIN cars c ON c.public_id = $9::uuid
 			 WHERE $9::uuid IS NULL OR c.id IS NOT NULL
 			 RETURNING public_id::text`, args...).Scan(&publicID)
 	} else {
 		err = s.db.QueryRow(ctx,
 			`UPDATE promotions p SET code = $2, name = $3, discount_type = $4, discount_value = $5, starts_at = $6, ends_at = $7,
-			   max_redemptions = $8, min_days = $9, car_id = (SELECT c.id FROM cars c WHERE c.public_id = $10::uuid), category = $11, status = $12, updated_at = now()
+			   max_redemptions = $8, min_days = $9, car_id = (SELECT c.id FROM cars c WHERE c.public_id = $10::uuid), category = $11, status = $12, flash_sale = $13, updated_at = now()
 			 WHERE p.public_id = $1 AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM cars c WHERE c.public_id = $10::uuid))
 			 RETURNING p.public_id::text`, append([]any{id}, args...)...).Scan(&publicID)
 	}
@@ -456,17 +471,17 @@ func NewAdminHandler(service *AdminService) *AdminHandler {
 
 func (h *AdminHandler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.HandlerFunc) {
 	admin := authed.Group("/admin")
-	admin.GET("/promotions", platform.Require("promotion.manage"), h.list)
-	admin.POST("/promotions", platform.Require("promotion.manage"), writeLimit, h.create)
-	admin.POST("/promotions/delete", platform.Require("promotion.manage"), writeLimit, h.deleteMany)
-	admin.GET("/promotions/:id", platform.Require("promotion.manage"), h.get)
-	admin.PUT("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.replace)
-	admin.PATCH("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.setStatus)
-	admin.DELETE("/promotions/:id", platform.Require("promotion.manage"), writeLimit, h.deleteOne)
-	admin.PUT("/promotions/:id/banner", platform.Require("promotion.manage"), writeLimit, h.setBanner)
-	admin.POST("/promotions/:id/banner/image", platform.Require("promotion.manage"), writeLimit, h.uploadImage)
-	admin.DELETE("/promotions/:id/banner/image", platform.Require("promotion.manage"), writeLimit, h.deleteImage)
-	admin.DELETE("/promotions/:id/banner", platform.Require("promotion.manage"), writeLimit, h.deleteBanner)
+	admin.GET("/promotions", platform.RequireAny("promotion.manage", "voucher.manage"), h.list)
+	admin.POST("/promotions", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.create)
+	admin.POST("/promotions/delete", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.deleteMany)
+	admin.GET("/promotions/:id", platform.RequireAny("promotion.manage", "voucher.manage"), h.get)
+	admin.PUT("/promotions/:id", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.replace)
+	admin.PATCH("/promotions/:id", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.setStatus)
+	admin.DELETE("/promotions/:id", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.deleteOne)
+	admin.PUT("/promotions/:id/banner", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.setBanner)
+	admin.POST("/promotions/:id/banner/image", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.uploadImage)
+	admin.DELETE("/promotions/:id/banner/image", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.deleteImage)
+	admin.DELETE("/promotions/:id/banner", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.deleteBanner)
 }
 
 func (h *AdminHandler) RegisterPublicRoutes(public *gin.RouterGroup) {
@@ -488,7 +503,16 @@ func (h *AdminHandler) list(c *gin.Context) {
 		platform.Fail(c, platform.BindError(err))
 		return
 	}
-	list, total, err := h.service.List(c.Request.Context(), query)
+	kinds := kindsOf(c)
+	if query.Kind != nil {
+		wantsVouchers := *query.Kind == "voucher"
+		if (wantsVouchers && !kinds.Vouchers) || (!wantsVouchers && !kinds.Promotions) {
+			platform.Fail(c, platform.ErrForbidden)
+			return
+		}
+		kinds = Kinds{Promotions: !wantsVouchers, Vouchers: wantsVouchers}
+	}
+	list, total, err := h.service.List(c.Request.Context(), query, kinds)
 	if err != nil {
 		platform.Fail(c, err)
 		return
@@ -502,12 +526,18 @@ func (h *AdminHandler) create(c *gin.Context) {
 		platform.Fail(c, platform.BindError(err))
 		return
 	}
+	if !h.may(c, hasCode(input.Code)) {
+		return
+	}
 	respond(c, http.StatusCreated)(h.service.Create(c.Request.Context(), input))
 }
 
 func (h *AdminHandler) get(c *gin.Context) {
 	id, ok := pathID(c)
 	if !ok {
+		return
+	}
+	if _, ok := h.guard(c, id); !ok {
 		return
 	}
 	respond(c, http.StatusOK)(h.service.Get(c.Request.Context(), id))
@@ -518,9 +548,21 @@ func (h *AdminHandler) replace(c *gin.Context) {
 	if !ok {
 		return
 	}
+	existing, ok := h.guard(c, id)
+	if !ok {
+		return
+	}
 	var input AdminInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	if hasCode(input.Code) != existing {
+		message := "a promotion has no code; vouchers are managed apart"
+		if existing {
+			message = "a voucher keeps its code"
+		}
+		platform.Fail(c, platform.InvalidRequest(gin.H{"code": message}))
 		return
 	}
 	respond(c, http.StatusOK)(h.service.Replace(c.Request.Context(), id, input))
@@ -529,6 +571,9 @@ func (h *AdminHandler) replace(c *gin.Context) {
 func (h *AdminHandler) setBanner(c *gin.Context) {
 	id, ok := pathID(c)
 	if !ok {
+		return
+	}
+	if _, ok := h.guard(c, id); !ok {
 		return
 	}
 	var input BannerInput
@@ -544,6 +589,9 @@ func (h *AdminHandler) setStatus(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if _, ok := h.guard(c, id); !ok {
+		return
+	}
 	var input BannerStatus
 	if err := c.ShouldBindJSON(&input); err != nil {
 		platform.Fail(c, platform.BindError(err))
@@ -555,6 +603,9 @@ func (h *AdminHandler) setStatus(c *gin.Context) {
 func (h *AdminHandler) uploadImage(c *gin.Context) {
 	id, ok := pathID(c)
 	if !ok {
+		return
+	}
+	if _, ok := h.guard(c, id); !ok {
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBannerImageBytes+multipartOverheadBytes)
@@ -585,6 +636,9 @@ func (h *AdminHandler) deleteImage(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if _, ok := h.guard(c, id); !ok {
+		return
+	}
 	if err := h.service.DeleteBannerImage(c.Request.Context(), id); err != nil {
 		platform.Fail(c, err)
 		return
@@ -595,6 +649,9 @@ func (h *AdminHandler) deleteImage(c *gin.Context) {
 func (h *AdminHandler) deleteBanner(c *gin.Context) {
 	id, ok := pathID(c)
 	if !ok {
+		return
+	}
+	if _, ok := h.guard(c, id); !ok {
 		return
 	}
 	if err := h.service.DeleteBanner(c.Request.Context(), id); err != nil {
@@ -632,11 +689,12 @@ type DeleteResult struct {
 	Skipped []string `json:"skipped"`
 }
 
-func (s *AdminService) DeleteMany(ctx context.Context, ids []string) (DeleteResult, error) {
+func (s *AdminService) DeleteMany(ctx context.Context, ids []string, kinds Kinds) (DeleteResult, error) {
 	rows, err := s.db.Query(ctx,
 		`DELETE FROM promotions p
 		 WHERE p.public_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.promotion_id = p.id)
-		 RETURNING p.public_id::text, (SELECT pb.image_url FROM promotion_banners pb WHERE pb.promotion_id = p.id)`, ids)
+		   AND ((p.code IS NULL AND $2::boolean) OR (p.code IS NOT NULL AND $3::boolean))
+		 RETURNING p.public_id::text, (SELECT pb.image_url FROM promotion_banners pb WHERE pb.promotion_id = p.id)`, ids, kinds.Promotions, kinds.Vouchers)
 	if err != nil {
 		return DeleteResult{}, deleteError(err)
 	}
@@ -680,8 +738,8 @@ func deleteError(err error) error {
 	return err
 }
 
-func (s *AdminService) DeleteOne(ctx context.Context, id string) error {
-	result, err := s.DeleteMany(ctx, []string{id})
+func (s *AdminService) DeleteOne(ctx context.Context, id string, kinds Kinds) error {
+	result, err := s.DeleteMany(ctx, []string{id}, kinds)
 	if err != nil {
 		return err
 	}
@@ -703,7 +761,10 @@ func (h *AdminHandler) deleteOne(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.service.DeleteOne(c.Request.Context(), id); err != nil {
+	if _, ok := h.guard(c, id); !ok {
+		return
+	}
+	if err := h.service.DeleteOne(c.Request.Context(), id, kindsOf(c)); err != nil {
 		platform.Fail(c, err)
 		return
 	}
@@ -729,10 +790,51 @@ func (h *AdminHandler) deleteMany(c *gin.Context) {
 			ids = append(ids, id)
 		}
 	}
-	result, err := h.service.DeleteMany(c.Request.Context(), ids)
+	result, err := h.service.DeleteMany(c.Request.Context(), ids, kindsOf(c))
 	if err != nil {
 		platform.Fail(c, err)
 		return
 	}
 	platform.OK(c, http.StatusOK, result)
+}
+
+type Kinds struct {
+	Promotions bool
+	Vouchers   bool
+}
+
+func kindsOf(c *gin.Context) Kinds {
+	role := platform.CurrentUser(c).Role
+	return Kinds{Promotions: platform.HasPermission(role, "promotion.manage"), Vouchers: platform.HasPermission(role, "voucher.manage")}
+}
+
+func hasCode(code *string) bool {
+	return code != nil && strings.TrimSpace(*code) != ""
+}
+
+func (h *AdminHandler) may(c *gin.Context, voucher bool) bool {
+	kinds := kindsOf(c)
+	if (voucher && kinds.Vouchers) || (!voucher && kinds.Promotions) {
+		return true
+	}
+	platform.Fail(c, platform.ErrForbidden)
+	return false
+}
+
+func (h *AdminHandler) guard(c *gin.Context, id string) (bool, bool) {
+	voucher, err := h.service.HasCode(c.Request.Context(), id)
+	if err != nil {
+		platform.Fail(c, err)
+		return false, false
+	}
+	return voucher, h.may(c, voucher)
+}
+
+func (s *AdminService) HasCode(ctx context.Context, id string) (bool, error) {
+	var voucher bool
+	err := s.db.QueryRow(ctx, `SELECT code IS NOT NULL FROM promotions WHERE public_id = $1`, id).Scan(&voucher)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, platform.ErrNotFound
+	}
+	return voucher, err
 }

@@ -194,9 +194,9 @@ func TestOpenAPIPermissionsMatchTheMiddleware(t *testing.T) {
 					switch {
 					case !hasPermission && blocked(status):
 						t.Errorf("%s may use an operation that only needs a login, got %d", role, status)
-					case hasPermission && platform.HasPermission(role, permission) && blocked(status):
+					case hasPermission && holdsAny(role, permission) && blocked(status):
 						t.Errorf("%s has %s but got %d", role, permission, status)
-					case hasPermission && !platform.HasPermission(role, permission) && status != 403:
+					case hasPermission && !holdsAny(role, permission) && status != 403:
 						t.Errorf("%s lacks %s and must get 403, got %d", role, permission, status)
 					}
 				}
@@ -204,7 +204,7 @@ func TestOpenAPIPermissionsMatchTheMiddleware(t *testing.T) {
 			if hasPermission {
 				known := false
 				for _, role := range []string{"customer", "admin", "management", "superadmin"} {
-					known = known || platform.HasPermission(role, permission)
+					known = known || holdsAny(role, permission)
 				}
 				if !known {
 					t.Errorf("%s names the permission %q which no role has", name, permission)
@@ -248,4 +248,13 @@ func TestAPIReferencePageIsServed(t *testing.T) {
 	if !bytes.Equal(recorder.Body.Bytes(), docs.Page) {
 		t.Fatal("the served page must be the embedded page")
 	}
+}
+
+func holdsAny(role, permissions string) bool {
+	for _, permission := range strings.Split(permissions, "|") {
+		if platform.HasPermission(role, permission) {
+			return true
+		}
+	}
+	return false
 }
