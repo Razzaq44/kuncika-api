@@ -58,6 +58,7 @@ func TestNoSequentialIDsAreEverExposed(t *testing.T) {
 	carPath := "/admin/cars/" + car.str("data", "id")
 	driver := call(t, "POST", "/admin/drivers", admin, map[string]any{"full_name": "Andi", "phone": "0811", "license_number": "SIM-1"})
 	expectOnlyPublicIDs(t, "create driver", driver)
+	completeDriver(t, driver.dbID("drivers"))
 	driverPath := "/admin/drivers/" + driver.str("data", "id")
 
 	photo := call(t, "POST", carPath+"/photos", admin, map[string]any{"url": "https://img/a.jpg"})

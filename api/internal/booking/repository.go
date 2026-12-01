@@ -451,7 +451,7 @@ func pickDriver(ctx context.Context, tx pgx.Tx, start, end time.Time) (int64, er
 	var id int64
 	err := tx.QueryRow(ctx,
 		`SELECT d.id FROM drivers d
-		 WHERE d.status = 'active'
+		 WHERE d.status = 'active' AND d.complete
 		   AND NOT EXISTS (
 		       SELECT 1 FROM bookings b
 		       WHERE b.driver_id = d.id AND b.period && `+periodAt(1, 2)+`

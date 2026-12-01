@@ -37,7 +37,12 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup) {
 
 	admin.GET("/drivers", platform.Require("driver.read"), h.listDrivers)
 	admin.POST("/drivers", platform.Require("driver.write"), h.createDriver)
+	admin.POST("/drivers/delete", platform.Require("driver.write"), h.deleteDrivers)
+	admin.GET("/drivers/:id", platform.Require("driver.read"), h.getDriver)
 	admin.PATCH("/drivers/:id", platform.Require("driver.write"), h.updateDriver)
+	admin.DELETE("/drivers/:id", platform.Require("driver.write"), h.deleteDriver)
+	admin.GET("/drivers/:id/documents/:kind", platform.Require("driver.read"), h.getDriverDocument)
+	admin.PUT("/drivers/:id/documents/:kind", platform.Require("driver.write"), h.putDriverDocument)
 	admin.GET("/drivers/:id/blocks", platform.Require("driver.read"), h.listDriverBlocks)
 	admin.POST("/drivers/:id/blocks", platform.Require("driver_block.write"), h.createDriverBlock)
 	admin.DELETE("/drivers/:id/blocks/:block_id", platform.Require("driver_block.write"), h.deleteDriverBlock)
@@ -345,4 +350,87 @@ func (h *Handler) deleteCar(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) getDriver(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	driver, err := h.service.GetDriver(c.Request.Context(), id)
+	respond(c, http.StatusOK, driver, err)
+}
+
+func (h *Handler) deleteDrivers(c *gin.Context) {
+	var input deleteCarsInput
+	if !bindJSON(c, &input) {
+		return
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(input.IDs))
+	for _, raw := range input.IDs {
+		id, ok := platform.ParsePublicID(raw)
+		if !ok {
+			platform.Fail(c, platform.InvalidRequest(gin.H{"ids": "every id must be a driver id"}))
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	result, err := h.service.DeleteDrivers(c.Request.Context(), ids)
+	respond(c, http.StatusOK, result, err)
+}
+
+func (h *Handler) deleteDriver(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	respondEmpty(c, h.service.DeleteDriver(c.Request.Context(), id))
+}
+
+func (h *Handler) putDriverDocument(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPhotoBytes+multipartOverheadBytes)
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge), strings.Contains(err.Error(), "request body too large"):
+			platform.Fail(c, errFileTooLarge)
+		case errors.Is(err, http.ErrMissingFile):
+			platform.Fail(c, platform.InvalidRequest(gin.H{"file": "required"}))
+		default:
+			platform.Fail(c, platform.InvalidRequest(gin.H{"body": "invalid multipart form"}))
+		}
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxPhotoBytes+1))
+	if err != nil {
+		platform.Fail(c, platform.InvalidRequest(gin.H{"file": "could not be read"}))
+		return
+	}
+	driver, err := h.service.UploadDriverDocument(c.Request.Context(), id, c.Param("kind"), data)
+	respond(c, http.StatusOK, driver, err)
+}
+
+func (h *Handler) getDriverDocument(c *gin.Context) {
+	id, ok := pathID(c, "id")
+	if !ok {
+		return
+	}
+	data, contentType, err := h.service.DriverDocument(c.Request.Context(), id, c.Param("kind"))
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, contentType, data)
 }

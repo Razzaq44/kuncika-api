@@ -11,6 +11,7 @@ import (
 const (
 	testStorageKey    = "service-key-test"
 	testStorageBucket = "car-photos"
+	testPrivateBucket = "driver-documents"
 )
 
 type storedObject struct {
@@ -34,16 +35,23 @@ type fakeStorage struct {
 var fakeStore = &fakeStorage{objects: map[string]storedObject{}}
 
 func (f *fakeStorage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	prefix := "/storage/v1/object/" + testStorageBucket + "/"
-	if !strings.HasPrefix(r.URL.Path, prefix) {
+	objectPath, bucket, authenticated, found := f.locate(r.URL.Path)
+	if !found {
 		http.NotFound(w, r)
 		return
 	}
-	objectPath := strings.TrimPrefix(r.URL.Path, prefix)
 
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 	switch r.Method {
+	case http.MethodGet:
+		object, exists := f.objects[objectPath]
+		if !authenticated || bucket != testPrivateBucket || !exists || r.Header.Get("apikey") != testStorageKey {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", object.contentType)
+		_, _ = w.Write(object.data)
 	case http.MethodPost:
 		data, _ := io.ReadAll(r.Body)
 		object := storedObject{
@@ -57,7 +65,7 @@ func (f *fakeStorage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.objects[objectPath] = object
-		fmt.Fprintf(w, `{"Key":"%s/%s"}`, testStorageBucket, objectPath)
+		fmt.Fprintf(w, `{"Key":"%s/%s"}`, bucket, objectPath)
 	case http.MethodDelete:
 		f.deletes = append(f.deletes, objectPath)
 		if f.failDelete != 0 {
@@ -70,6 +78,22 @@ func (f *fakeStorage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (f *fakeStorage) locate(path string) (objectPath, bucket string, authenticated, found bool) {
+	rest, ok := strings.CutPrefix(path, "/storage/v1/object/")
+	if !ok {
+		return "", "", false, false
+	}
+	if after, isAuthenticated := strings.CutPrefix(rest, "authenticated/"); isAuthenticated {
+		rest, authenticated = after, true
+	}
+	for _, name := range []string{testStorageBucket, testPrivateBucket} {
+		if objectPath, ok := strings.CutPrefix(rest, name+"/"); ok {
+			return objectPath, name, authenticated, true
+		}
+	}
+	return "", "", false, false
 }
 
 func (f *fakeStorage) reset() {

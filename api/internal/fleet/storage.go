@@ -99,3 +99,23 @@ func escapePath(objectPath string) string {
 	}
 	return strings.Join(segments, "/")
 }
+
+func (s *SupabaseStorage) Download(ctx context.Context, objectPath string) ([]byte, string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/storage/v1/object/authenticated/"+url.PathEscape(s.bucket)+"/"+escapePath(objectPath), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	s.authorize(request)
+
+	response, err := s.httpClient.Do(request)
+	if err != nil {
+		return nil, "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 300))
+		return nil, "", fmt.Errorf("supabase storage download returned %d: %s", response.StatusCode, body)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxPhotoBytes+1))
+	return data, response.Header.Get("Content-Type"), err
+}

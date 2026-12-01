@@ -388,14 +388,15 @@ func (r *Repository) ReassignDriver(ctx context.Context, publicID string, adminI
 
 	var newDriverID int64
 	var driverStatus string
-	err = tx.QueryRow(ctx, `SELECT id, status FROM drivers WHERE public_id = $1 FOR UPDATE`, newDriverPublicID).Scan(&newDriverID, &driverStatus)
+	var driverComplete bool
+	err = tx.QueryRow(ctx, `SELECT id, status, complete FROM drivers WHERE public_id = $1 FOR UPDATE`, newDriverPublicID).Scan(&newDriverID, &driverStatus, &driverComplete)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, ErrNotFound
 	}
 	if err != nil {
 		return Booking{}, err
 	}
-	if driverStatus != "active" {
+	if driverStatus != "active" || !driverComplete {
 		return Booking{}, ErrDriverUnavailable
 	}
 	if locked.driverID != nil && *locked.driverID == newDriverID {

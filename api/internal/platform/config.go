@@ -22,9 +22,10 @@ type Config struct {
 	MidtransBaseURL      string
 	MidtransAPIURL       string
 
-	SupabaseURL        string
-	SupabaseServiceKey string
-	SupabaseBucket     string
+	SupabaseURL           string
+	SupabaseServiceKey    string
+	SupabaseBucket        string
+	SupabasePrivateBucket string
 
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
@@ -58,9 +59,10 @@ func LoadConfig() Config {
 		MidtransBaseURL:      getEnv("MIDTRANS_BASE_URL", "https://app.sandbox.midtrans.com"),
 		MidtransAPIURL:       getEnv("MIDTRANS_API_URL", "https://api.sandbox.midtrans.com"),
 
-		SupabaseURL:        getEnv("SUPABASE_URL", ""),
-		SupabaseServiceKey: getEnv("SUPABASE_SERVICE_KEY", ""),
-		SupabaseBucket:     getEnv("SUPABASE_BUCKET", "car-photos"),
+		SupabaseURL:           getEnv("SUPABASE_URL", ""),
+		SupabaseServiceKey:    getEnv("SUPABASE_SERVICE_KEY", ""),
+		SupabaseBucket:        getEnv("SUPABASE_BUCKET", "car-photos"),
+		SupabasePrivateBucket: getEnv("SUPABASE_PRIVATE_BUCKET", "driver-documents"),
 
 		CORSAllowedOrigins: splitList(getEnv("CORS_ALLOWED_ORIGINS", "")),
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),

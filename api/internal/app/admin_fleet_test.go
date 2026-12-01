@@ -50,6 +50,7 @@ func TestAdminRoutesRequireAdminPermissions(t *testing.T) {
 		{"DELETE", adminCarPath(carID) + "/maintenance/" + missingID, nil},
 		{"GET", "/admin/drivers", nil},
 		{"POST", "/admin/drivers", map[string]any{"full_name": "X", "phone": "1", "license_number": "L1"}},
+		{"GET", "/admin/drivers/" + publicOf("drivers", driverID), nil},
 		{"PATCH", "/admin/drivers/" + publicOf("drivers", driverID), map[string]any{"phone": "2"}},
 		{"GET", "/admin/drivers/" + publicOf("drivers", driverID) + "/blocks", nil},
 		{"POST", "/admin/drivers/" + publicOf("drivers", driverID) + "/blocks", map[string]any{"start_date": day(50), "end_date": day(51)}},
@@ -372,6 +373,14 @@ func TestAdminDrivers(t *testing.T) {
 	expectStatus(t, create("Citra", "0813", "SIM-003"), 201)
 	_ = userID
 
+	t.Run("one driver can be read by its id", func(t *testing.T) {
+		one := call(t, "GET", "/admin/drivers/"+publicOf("drivers", andi), admin, nil)
+		expectStatus(t, one, 200)
+		eq(t, one.str("data", "full_name"), "Andi Wijaya", "name")
+		eq(t, one.str("data", "license_number"), "SIM-001", "license")
+		expectError(t, call(t, "GET", "/admin/drivers/"+missingID, admin, nil), 404, "not_found")
+		expectError(t, call(t, "GET", "/admin/drivers/not-a-uuid", admin, nil), 404, "not_found")
+	})
 	t.Run("a duplicate license number is rejected", func(t *testing.T) {
 		expectError(t, create("X", "1", "sim-001"), 409, "license_taken")
 		expectError(t, create("X", "1", " SIM-001 "), 409, "license_taken")
@@ -419,6 +428,7 @@ func TestAdminDrivers(t *testing.T) {
 	})
 	t.Run("deactivating a driver does not cancel existing bookings", func(t *testing.T) {
 		carID := newCar(t, "avanza", 350000, 150000)
+		completeDriver(t, andi)
 		mustExec(t, "UPDATE drivers SET status = 'inactive' WHERE id <> $1", andi)
 		booked := book(t, customer, carID, "with_driver", 5, 7)
 		expectStatus(t, booked, 201)

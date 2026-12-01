@@ -72,16 +72,36 @@ type PhotoInput struct {
 }
 
 type CreateDriverInput struct {
-	FullName      string `json:"full_name" binding:"required,max=100"`
-	Phone         string `json:"phone" binding:"required,max=20"`
-	LicenseNumber string `json:"license_number" binding:"required,max=30"`
+	FullName         string  `json:"full_name" binding:"required,max=100"`
+	Phone            string  `json:"phone" binding:"required,max=20"`
+	LicenseNumber    string  `json:"license_number" binding:"required,max=30"`
+	KtpNumber        *string `json:"ktp_number" binding:"omitempty,max=20"`
+	Email            *string `json:"email" binding:"omitempty,max=100"`
+	Phone2           *string `json:"phone2" binding:"omitempty,max=20"`
+	Address          *string `json:"address" binding:"omitempty,max=300"`
+	BirthDate        *string `json:"birth_date" binding:"omitempty,datetime=2006-01-02"`
+	LicenseClass     *string `json:"license_class" binding:"omitempty,max=20"`
+	LicenseExpiresOn *string `json:"license_expires_on" binding:"omitempty,datetime=2006-01-02"`
+	EmergencyName    *string `json:"emergency_name" binding:"omitempty,max=100"`
+	EmergencyPhone   *string `json:"emergency_phone" binding:"omitempty,max=20"`
+	Notes            *string `json:"notes" binding:"omitempty,max=1000"`
 }
 
 type UpdateDriverInput struct {
-	FullName      *string `json:"full_name" binding:"omitempty,min=1,max=100"`
-	Phone         *string `json:"phone" binding:"omitempty,min=1,max=20"`
-	LicenseNumber *string `json:"license_number" binding:"omitempty,min=1,max=30"`
-	Status        *string `json:"status" binding:"omitempty,oneof=active inactive"`
+	FullName         *string `json:"full_name" binding:"omitempty,min=1,max=100"`
+	Phone            *string `json:"phone" binding:"omitempty,min=1,max=20"`
+	LicenseNumber    *string `json:"license_number" binding:"omitempty,min=1,max=30"`
+	Status           *string `json:"status" binding:"omitempty,oneof=active inactive"`
+	KtpNumber        *string `json:"ktp_number" binding:"omitempty,max=20"`
+	Email            *string `json:"email" binding:"omitempty,max=100"`
+	Phone2           *string `json:"phone2" binding:"omitempty,max=20"`
+	Address          *string `json:"address" binding:"omitempty,max=300"`
+	BirthDate        *string `json:"birth_date" binding:"omitempty,datetime=2006-01-02"`
+	LicenseClass     *string `json:"license_class" binding:"omitempty,max=20"`
+	LicenseExpiresOn *string `json:"license_expires_on" binding:"omitempty,datetime=2006-01-02"`
+	EmergencyName    *string `json:"emergency_name" binding:"omitempty,max=100"`
+	EmergencyPhone   *string `json:"emergency_phone" binding:"omitempty,max=20"`
+	Notes            *string `json:"notes" binding:"omitempty,max=1000"`
 }
 
 type BlockInput struct {
@@ -93,11 +113,13 @@ type BlockInput struct {
 type Service struct {
 	repo    *Repository
 	storage Storage
+	private PrivateStorage
 }
 
 var (
 	errPlateTaken   = platform.NewError(http.StatusConflict, "plate_taken", "The plate number is already registered")
 	errLicenseTaken = platform.NewError(http.StatusConflict, "license_taken", "The license number is already registered")
+	errKtpTaken     = platform.NewError(http.StatusConflict, "ktp_taken", "The KTP number is already registered")
 	errOverlap      = platform.NewError(http.StatusConflict, "block_overlap", "The date range overlaps another block")
 	nonSlugChars    = regexp.MustCompile(`[^a-z0-9]+`)
 )
@@ -191,13 +213,27 @@ func (s *Service) CreateDriver(ctx context.Context, input CreateDriverInput) (Dr
 	if name == "" || phone == "" || license == "" {
 		return Driver{}, platform.InvalidRequest(gin.H{"body": "fields must not be blank"})
 	}
-	driver, err := s.repo.CreateDriver(ctx, DriverFields{FullName: &name, Phone: &phone, LicenseNumber: &license})
+	fields := DriverFields{
+		FullName: &name, Phone: &phone, LicenseNumber: &license,
+		KtpNumber: blankToNil(input.KtpNumber), Email: blankToNil(input.Email), Phone2: blankToNil(input.Phone2),
+		Address: blankToNil(input.Address), BirthDate: blankToNil(input.BirthDate), LicenseClass: blankToNil(input.LicenseClass),
+		LicenseExpiresOn: blankToNil(input.LicenseExpiresOn), EmergencyName: blankToNil(input.EmergencyName),
+		EmergencyPhone: blankToNil(input.EmergencyPhone), Notes: blankToNil(input.Notes),
+	}
+	if err := validateDriverFields(fields, time.Now()); err != nil {
+		return Driver{}, err
+	}
+	driver, err := s.repo.CreateDriver(ctx, fields)
 	return driver, mapError(err)
 }
 
 func (s *Service) UpdateDriver(ctx context.Context, id string, input UpdateDriverInput) (Driver, error) {
 	fields := DriverFields{
 		FullName: trimmed(input.FullName), Phone: trimmed(input.Phone), Status: input.Status,
+		KtpNumber: trimmed(input.KtpNumber), Email: trimmed(input.Email), Phone2: trimmed(input.Phone2),
+		Address: trimmed(input.Address), BirthDate: trimmed(input.BirthDate), LicenseClass: trimmed(input.LicenseClass),
+		LicenseExpiresOn: trimmed(input.LicenseExpiresOn), EmergencyName: trimmed(input.EmergencyName),
+		EmergencyPhone: trimmed(input.EmergencyPhone), Notes: trimmed(input.Notes),
 	}
 	if input.LicenseNumber != nil {
 		license := normalizeLicense(*input.LicenseNumber)
@@ -207,8 +243,16 @@ func (s *Service) UpdateDriver(ctx context.Context, id string, input UpdateDrive
 		(fields.LicenseNumber != nil && *fields.LicenseNumber == "") {
 		return Driver{}, platform.InvalidRequest(gin.H{"body": "fields must not be blank"})
 	}
+	for field, value := range map[string]*string{"ktp_number": fields.KtpNumber, "license_class": fields.LicenseClass, "license_expires_on": fields.LicenseExpiresOn} {
+		if value != nil && *value == "" {
+			return Driver{}, platform.InvalidRequest(gin.H{field: "cannot be cleared"})
+		}
+	}
 	if fields == (DriverFields{}) {
 		return Driver{}, platform.InvalidRequest(gin.H{"body": "no fields to update"})
+	}
+	if err := validateDriverFields(fields, time.Now()); err != nil {
+		return Driver{}, err
 	}
 	driver, err := s.repo.UpdateDriver(ctx, id, fields)
 	return driver, mapError(err)
@@ -260,6 +304,8 @@ func mapError(err error) error {
 		return errPlateTaken
 	case errors.Is(err, ErrLicenseTaken):
 		return errLicenseTaken
+	case errors.Is(err, ErrKtpTaken):
+		return errKtpTaken
 	case errors.Is(err, ErrOverlap):
 		return errOverlap
 	}
@@ -455,4 +501,176 @@ func (s *Service) DeleteCar(ctx context.Context, id string) error {
 		return platform.ErrNotFound
 	}
 	return errCarUsed
+}
+
+func (s *Service) GetDriver(ctx context.Context, id string) (Driver, error) {
+	driver, err := s.repo.GetDriver(ctx, id)
+	return driver, mapError(err)
+}
+
+var (
+	errDriverUsed         = platform.NewError(http.StatusConflict, "driver_used", "Bookings used this driver, so they cannot be deleted. Switch them off instead")
+	errNoDocument         = platform.NewError(http.StatusNotFound, "document_missing", "No file has been uploaded yet")
+	ktpPattern            = regexp.MustCompile(`^\d{16}$`)
+	emailPattern          = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+	phonePattern          = regexp.MustCompile(`^[0-9+() -]{5,20}$`)
+	licenseClasses        = map[string]bool{"A": true, "A Umum": true, "B1": true, "B1 Umum": true, "B2": true, "B2 Umum": true}
+	driverDocumentKinds   = map[string]bool{"license": true, "ktp": true}
+	driverDocumentContent = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+)
+
+type PrivateStorage interface {
+	Upload(ctx context.Context, objectPath, contentType string, data []byte) (string, error)
+	Download(ctx context.Context, objectPath string) ([]byte, string, error)
+	Delete(ctx context.Context, objectPath string) error
+}
+
+func (s *Service) WithPrivateStorage(private PrivateStorage) *Service {
+	s.private = private
+	return s
+}
+
+func validateDriverFields(fields DriverFields, now time.Time) error {
+	problems := gin.H{}
+	check := func(name string, value *string, valid func(string) bool, message string) {
+		if value != nil && *value != "" && !valid(*value) {
+			problems[name] = message
+		}
+	}
+	check("ktp_number", fields.KtpNumber, ktpPattern.MatchString, "must be 16 digits")
+	check("email", fields.Email, emailPattern.MatchString, "must be an email address")
+	check("phone2", fields.Phone2, phonePattern.MatchString, "must be a phone number")
+	check("emergency_phone", fields.EmergencyPhone, phonePattern.MatchString, "must be a phone number")
+	check("license_class", fields.LicenseClass, func(value string) bool { return licenseClasses[value] }, "must be A, A Umum, B1, B1 Umum, B2 or B2 Umum")
+	check("license_expires_on", fields.LicenseExpiresOn, func(value string) bool {
+		day, err := time.Parse(time.DateOnly, value)
+		return err == nil && !day.Before(now.UTC().Truncate(24*time.Hour))
+	}, "the license has expired")
+	check("birth_date", fields.BirthDate, func(value string) bool {
+		day, err := time.Parse(time.DateOnly, value)
+		return err == nil && day.Before(now.UTC())
+	}, "must be a date in the past")
+	if len(problems) > 0 {
+		return platform.InvalidRequest(problems)
+	}
+	return nil
+}
+
+func (s *Service) DeleteDrivers(ctx context.Context, ids []string) (DeleteCarsResult, error) {
+	deleted, paths, err := s.repo.DeleteDrivers(ctx, ids)
+	if err != nil {
+		return DeleteCarsResult{}, mapError(err)
+	}
+	for _, path := range paths {
+		s.removePrivateObject(ctx, path)
+	}
+	gone := map[string]bool{}
+	for _, id := range deleted {
+		gone[id] = true
+	}
+	result := DeleteCarsResult{Deleted: []string{}, Skipped: []string{}}
+	for _, id := range ids {
+		if gone[id] {
+			result.Deleted = append(result.Deleted, id)
+		} else {
+			result.Skipped = append(result.Skipped, id)
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) DeleteDriver(ctx context.Context, id string) error {
+	result, err := s.DeleteDrivers(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	if len(result.Deleted) == 1 {
+		return nil
+	}
+	exists, err := s.repo.DriverExists(ctx, id)
+	if err != nil {
+		return mapError(err)
+	}
+	if !exists {
+		return platform.ErrNotFound
+	}
+	return errDriverUsed
+}
+
+func (s *Service) UploadDriverDocument(ctx context.Context, id, kind string, data []byte) (Driver, error) {
+	if !driverDocumentKinds[kind] {
+		return Driver{}, platform.ErrNotFound
+	}
+	if s.private == nil {
+		return Driver{}, errStorageUnavailable
+	}
+	if len(data) == 0 {
+		return Driver{}, platform.InvalidRequest(gin.H{"file": "required"})
+	}
+	if len(data) > maxPhotoBytes {
+		return Driver{}, errFileTooLarge
+	}
+	contentType := http.DetectContentType(data)
+	extension, allowed := driverDocumentContent[contentType]
+	if !allowed {
+		return Driver{}, platform.InvalidRequest(gin.H{"file": "must be a JPEG, PNG or WebP image"})
+	}
+	exists, err := s.repo.DriverExists(ctx, id)
+	if err != nil {
+		return Driver{}, mapError(err)
+	}
+	if !exists {
+		return Driver{}, platform.ErrNotFound
+	}
+	suffix := make([]byte, 12)
+	if _, err := rand.Read(suffix); err != nil {
+		return Driver{}, err
+	}
+	objectPath := fmt.Sprintf("drivers/%s/%s-%s.%s", id, kind, hex.EncodeToString(suffix), extension)
+	if _, err := s.private.Upload(ctx, objectPath, contentType, data); err != nil {
+		log.Printf("upload %s document for driver %s: %v", kind, id, err)
+		return Driver{}, errStorageFailed
+	}
+	driver, previous, err := s.repo.SetDriverDocument(ctx, id, kind, objectPath)
+	if err != nil {
+		s.removePrivateObject(ctx, objectPath)
+		return Driver{}, mapError(err)
+	}
+	if previous != nil {
+		s.removePrivateObject(ctx, *previous)
+	}
+	return driver, nil
+}
+
+func (s *Service) DriverDocument(ctx context.Context, id, kind string) ([]byte, string, error) {
+	if !driverDocumentKinds[kind] {
+		return nil, "", platform.ErrNotFound
+	}
+	path, err := s.repo.DriverDocumentPath(ctx, id, kind)
+	if err != nil {
+		return nil, "", mapError(err)
+	}
+	if path == nil {
+		return nil, "", errNoDocument
+	}
+	if s.private == nil {
+		return nil, "", errStorageUnavailable
+	}
+	data, contentType, err := s.private.Download(ctx, *path)
+	if err != nil {
+		log.Printf("download %s document for driver %s: %v", kind, id, err)
+		return nil, "", errStorageFailed
+	}
+	return data, contentType, nil
+}
+
+func (s *Service) removePrivateObject(ctx context.Context, objectPath string) {
+	if s.private == nil {
+		return
+	}
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageTimeout)
+	defer cancel()
+	if err := s.private.Delete(detached, objectPath); err != nil {
+		log.Printf("delete stored object %s: %v", objectPath, err)
+	}
 }

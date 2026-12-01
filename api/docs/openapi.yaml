@@ -584,7 +584,33 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /admin/drivers/delete:
+    post:
+      tags: [Admin drivers]
+      summary: Delete drivers
+      description: |
+        Deletes up to 100 drivers that no booking ever used, with their leave blocks and their stored documents. A driver
+        a booking used is kept and listed in `skipped`; switch them off instead.
+      x-permission: driver.write
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CarDeleteRequest'}}}}
+      responses:
+        '200': {description: What was deleted and what was kept, content: {application/json: {schema: {$ref: '#/components/schemas/CarDeleteResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/drivers/{id}:
+    get:
+      tags: [Admin drivers]
+      summary: One driver
+      x-permission: driver.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '200': {description: The driver, content: {application/json: {schema: {$ref: '#/components/schemas/DriverResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
     patch:
       tags: [Admin drivers]
       summary: Update a driver
@@ -601,6 +627,58 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [Admin drivers]
+      summary: Delete a driver
+      description: Refused with `409 driver_used` when a booking used the driver; switch them off instead.
+      x-permission: driver.write
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/Id'}]
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/drivers/{id}/documents/{kind}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: kind, in: path, required: true, schema: {type: string, enum: [license, ktp]}}
+    get:
+      tags: [Admin drivers]
+      summary: The photo of a driver's license or KTP
+      description: |
+        The photo is private: it has no public URL and is streamed through this endpoint with `Cache-Control: private, no-store`.
+        `404 document_missing` when none was uploaded, `503 storage_unavailable` when document storage is not configured.
+      x-permission: driver.read
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The image, content: {image/jpeg: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Admin drivers]
+      summary: Upload or replace the photo of a driver's license or KTP
+      description: |
+        `multipart/form-data` with the field `file`: a JPEG, PNG or WebP of at most 5 MB (the type is detected from the content).
+        It is stored in the private bucket (`SUPABASE_PRIVATE_BUCKET`), and the previous file is deleted.
+      x-permission: driver.write
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [file], properties: {file: {type: string, format: binary}}}
+      responses:
+        '200': {description: The driver with the photo attached, content: {application/json: {schema: {$ref: '#/components/schemas/DriverResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {description: The file storage did not accept the upload}
+        '503': {description: Document storage is not configured}
   /admin/drivers/{id}/blocks:
     get:
       tags: [Admin drivers]
@@ -2096,15 +2174,32 @@ components:
         reason: {type: string, maxLength: 500}
     Driver:
       type: object
-      required: [id, full_name, phone, license_number, status, created_at, updated_at]
+      required: [id, full_name, phone, license_number, status, created_at, updated_at, ktp_number, email, phone2, address, birth_date, license_class, license_expires_on, emergency_name, emergency_phone, notes, has_license_photo, has_ktp_photo, complete]
       properties:
         id: {type: string, format: uuid}
         full_name: {type: string}
-        phone: {type: string}
+        phone: {type: string, description: "The WhatsApp number of the driver"}
         license_number: {type: string}
         status: {$ref: '#/components/schemas/ActiveStatus'}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        ktp_number: {type: string, nullable: true, description: "16 digits, unique"}
+        email: {type: string, nullable: true}
+        phone2: {type: string, nullable: true, description: "A second WhatsApp number"}
+        address: {type: string, nullable: true}
+        birth_date: {type: string, format: date, nullable: true}
+        license_class: {type: string, nullable: true, enum: [A, A Umum, B1, B1 Umum, B2, B2 Umum]}
+        license_expires_on: {type: string, format: date, nullable: true}
+        emergency_name: {type: string, nullable: true}
+        emergency_phone: {type: string, nullable: true}
+        notes: {type: string, nullable: true}
+        has_license_photo: {type: boolean}
+        has_ktp_photo: {type: boolean}
+        complete:
+          type: boolean
+          description: |
+            True when the KTP number, the license class and expiry, the license photo and the KTP photo are all present.
+            Only a complete, active driver is assigned to a booking.
     DriverResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Driver'}}}
     DriverListResponse:
       type: object
@@ -2115,18 +2210,44 @@ components:
     CreateDriverRequest:
       type: object
       required: [full_name, phone, license_number]
+      description: |
+        Only the name, the WhatsApp number and the license number are required to create a driver, so older clients keep
+        working; a driver stays out of assignment until the KTP number, the license class and expiry and both photos
+        (see `PUT /admin/drivers/{id}/documents/{kind}`) are there (`complete`). An empty string on an optional field is
+        stored as nothing.
       properties:
         full_name: {type: string, maxLength: 100}
         phone: {type: string, maxLength: 20}
         license_number: {type: string, maxLength: 30}
+        ktp_number: {type: string, maxLength: 20, description: "16 digits"}
+        email: {type: string, maxLength: 100}
+        phone2: {type: string, maxLength: 20}
+        address: {type: string, maxLength: 300}
+        birth_date: {type: string, format: date}
+        license_class: {type: string, enum: [A, A Umum, B1, B1 Umum, B2, B2 Umum]}
+        license_expires_on: {type: string, format: date, description: Today or later}
+        emergency_name: {type: string, maxLength: 100}
+        emergency_phone: {type: string, maxLength: 20}
+        notes: {type: string, maxLength: 1000}
     UpdateDriverRequest:
       type: object
       minProperties: 1
+      description: Send only the fields to change. An empty string clears an optional field; the KTP number, license class and license expiry cannot be cleared.
       properties:
         full_name: {type: string, maxLength: 100}
         phone: {type: string, maxLength: 20}
         license_number: {type: string, maxLength: 30}
         status: {$ref: '#/components/schemas/ActiveStatus'}
+        ktp_number: {type: string, maxLength: 20, description: "16 digits"}
+        email: {type: string, maxLength: 100}
+        phone2: {type: string, maxLength: 20}
+        address: {type: string, maxLength: 300}
+        birth_date: {type: string, format: date}
+        license_class: {type: string, enum: [A, A Umum, B1, B1 Umum, B2, B2 Umum]}
+        license_expires_on: {type: string, format: date, description: Today or later}
+        emergency_name: {type: string, maxLength: 100}
+        emergency_phone: {type: string, maxLength: 20}
+        notes: {type: string, maxLength: 1000}
 
     CustomerBrief:
       type: object

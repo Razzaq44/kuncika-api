@@ -21,7 +21,7 @@ var (
 	webpBytes = append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), bytes.Repeat([]byte{0x03}, 64)...)
 )
 
-func multipartRequest(t *testing.T, router http.Handler, path, token, field, filename, partType string, data []byte, fields map[string]string) response {
+func multipartRequest(t *testing.T, router http.Handler, path, token, field, filename, partType string, data []byte, fields map[string]string, method ...string) response {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -40,7 +40,11 @@ func multipartRequest(t *testing.T, router http.Handler, path, token, field, fil
 	}
 	writer.Close()
 
-	request := httptest.NewRequest("POST", apiPrefix+path, &body)
+	verb := "POST"
+	if len(method) > 0 {
+		verb = method[0]
+	}
+	request := httptest.NewRequest(verb, apiPrefix+path, &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)

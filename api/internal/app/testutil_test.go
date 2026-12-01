@@ -287,8 +287,10 @@ func newCar(t *testing.T, slug string, rate, driverFee int64) int64 {
 
 func newDriver(t *testing.T, name string) int64 {
 	t.Helper()
+	ktp := fmt.Sprintf("%016d", 3000000000000000+payableSequence.Add(1))
 	return scalar[int64](t,
-		`INSERT INTO drivers (full_name, phone, license_number) VALUES ($1, '0811', $1) RETURNING id`, name)
+		`INSERT INTO drivers (full_name, phone, license_number, ktp_number, license_class, license_expires_on, license_photo_path, ktp_photo_path)
+		 VALUES ($1, '0811', $1, $2, 'A', current_date + 365, 'drivers/test/license.jpg', 'drivers/test/ktp.jpg') RETURNING id`, name, ktp)
 }
 
 func book(t *testing.T, token string, carID int64, rentalType string, startOffset, endOffset int) response {
@@ -364,17 +366,18 @@ func bookConfirmed(t *testing.T, token string, carID int64, rentalType string, s
 
 func baseConfig() platform.Config {
 	return platform.Config{
-		JWTSecret:            testSecret,
-		BcryptCost:           bcrypt.MinCost,
-		AccessTTL:            15 * time.Minute,
-		RefreshTTL:           7 * 24 * time.Hour,
-		MidtransServerKey:    testServerKey,
-		MidtransSignatureKey: testSignatureKey,
-		MidtransBaseURL:      fakeServerURL,
-		MidtransAPIURL:       fakeServerURL,
-		SupabaseURL:          fakeStorageURL,
-		SupabaseServiceKey:   testStorageKey,
-		SupabaseBucket:       testStorageBucket,
+		JWTSecret:             testSecret,
+		BcryptCost:            bcrypt.MinCost,
+		AccessTTL:             15 * time.Minute,
+		RefreshTTL:            7 * 24 * time.Hour,
+		MidtransServerKey:     testServerKey,
+		MidtransSignatureKey:  testSignatureKey,
+		MidtransBaseURL:       fakeServerURL,
+		MidtransAPIURL:        fakeServerURL,
+		SupabaseURL:           fakeStorageURL,
+		SupabaseServiceKey:    testStorageKey,
+		SupabaseBucket:        testStorageBucket,
+		SupabasePrivateBucket: testPrivateBucket,
 	}
 }
 
@@ -431,4 +434,12 @@ func (r response) dbID(table string) int64 {
 		panic(fmt.Sprintf("%s %q is not in the database: %v (body %v)", table, r.str("data", "id"), err, r.body))
 	}
 	return id
+}
+
+func completeDriver(t *testing.T, driverID int64) {
+	t.Helper()
+	ktp := fmt.Sprintf("%016d", 3000000000000000+payableSequence.Add(1))
+	mustExec(t,
+		`UPDATE drivers SET ktp_number = $2, license_class = 'A', license_expires_on = current_date + 365,
+		        license_photo_path = 'drivers/test/license.jpg', ktp_photo_path = 'drivers/test/ktp.jpg' WHERE id = $1`, driverID, ktp)
 }

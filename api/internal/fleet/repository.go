@@ -18,6 +18,7 @@ var (
 	ErrNotFound     = errors.New("not found")
 	ErrPlateTaken   = errors.New("plate number already registered")
 	ErrLicenseTaken = errors.New("license number already registered")
+	ErrKtpTaken     = errors.New("KTP number already registered")
 	ErrOverlap      = errors.New("block overlaps an existing block")
 )
 
@@ -61,14 +62,27 @@ type CarDetail struct {
 }
 
 type Driver struct {
-	ID            int64     `json:"-"`
-	PublicID      string    `json:"id"`
-	FullName      string    `json:"full_name"`
-	Phone         string    `json:"phone"`
-	LicenseNumber string    `json:"license_number"`
-	Status        string    `json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID               int64     `json:"-"`
+	PublicID         string    `json:"id"`
+	FullName         string    `json:"full_name"`
+	Phone            string    `json:"phone"`
+	LicenseNumber    string    `json:"license_number"`
+	Status           string    `json:"status"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	KtpNumber        *string   `json:"ktp_number"`
+	Email            *string   `json:"email"`
+	Phone2           *string   `json:"phone2"`
+	Address          *string   `json:"address"`
+	BirthDate        *string   `json:"birth_date"`
+	LicenseClass     *string   `json:"license_class"`
+	LicenseExpiresOn *string   `json:"license_expires_on"`
+	EmergencyName    *string   `json:"emergency_name"`
+	EmergencyPhone   *string   `json:"emergency_phone"`
+	Notes            *string   `json:"notes"`
+	HasLicensePhoto  bool      `json:"has_license_photo"`
+	HasKtpPhoto      bool      `json:"has_ktp_photo"`
+	Complete         bool      `json:"complete"`
 }
 
 type Block struct {
@@ -110,10 +124,20 @@ type CarFields struct {
 }
 
 type DriverFields struct {
-	FullName      *string
-	Phone         *string
-	LicenseNumber *string
-	Status        *string
+	FullName         *string
+	Phone            *string
+	LicenseNumber    *string
+	Status           *string
+	KtpNumber        *string
+	Email            *string
+	Phone2           *string
+	Address          *string
+	BirthDate        *string
+	LicenseClass     *string
+	LicenseExpiresOn *string
+	EmergencyName    *string
+	EmergencyPhone   *string
+	Notes            *string
 }
 
 type Repository struct {
@@ -123,7 +147,10 @@ type Repository struct {
 const carColumns = `c.id, c.public_id::text, c.slug, c.plate_number, c.brand, c.model, c.year, c.category, c.transmission,
 	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee, c.description, c.status, c.created_at, c.updated_at`
 
-const driverColumns = `d.id, d.public_id::text, d.full_name, d.phone, d.license_number, d.status, d.created_at, d.updated_at`
+const driverColumns = `d.id, d.public_id::text, d.full_name, d.phone, d.license_number, d.status, d.created_at, d.updated_at,
+	d.ktp_number, d.email, d.phone2, d.address, to_char(d.birth_date, 'YYYY-MM-DD'), d.license_class,
+	to_char(d.license_expires_on, 'YYYY-MM-DD'), d.emergency_name, d.emergency_phone, d.notes,
+	d.license_photo_path IS NOT NULL, d.ktp_photo_path IS NOT NULL, d.complete`
 
 const expireStaleHolds = `WITH expired AS (
 		UPDATE bookings SET status = 'expired'
@@ -307,24 +334,35 @@ func (r *Repository) ListDrivers(ctx context.Context, filter DriverFilter) ([]Dr
 }
 
 func (r *Repository) CreateDriver(ctx context.Context, fields DriverFields) (Driver, error) {
+	set := driverSet(fields, 1)
+	columns := make([]string, 0, len(set.columns))
+	placeholders := make([]string, 0, len(set.columns))
+	for index, column := range set.columns {
+		columns = append(columns, column)
+		placeholders = append(placeholders, set.values[index])
+	}
 	var driver Driver
 	err := r.db.QueryRow(ctx,
-		`INSERT INTO drivers AS d (full_name, phone, license_number) VALUES ($1, $2, $3) RETURNING `+driverColumns,
-		fields.FullName, fields.Phone, fields.LicenseNumber).Scan(driverDests(&driver)...)
-	return driver, mapLicenseError(err)
+		`INSERT INTO drivers AS d (`+strings.Join(columns, ", ")+`) VALUES (`+strings.Join(placeholders, ", ")+`) RETURNING `+driverColumns,
+		set.args...).Scan(driverDests(&driver)...)
+	return driver, mapDriverError(err)
 }
 
 func (r *Repository) UpdateDriver(ctx context.Context, publicID string, fields DriverFields) (Driver, error) {
+	set := driverSet(fields, 2)
+	assignments := make([]string, 0, len(set.columns))
+	for index, column := range set.columns {
+		assignments = append(assignments, column+" = "+set.values[index])
+	}
+	args := append([]any{publicID}, set.args...)
 	var driver Driver
 	err := r.db.QueryRow(ctx,
-		`UPDATE drivers AS d SET full_name = COALESCE($2, d.full_name), phone = COALESCE($3, d.phone),
-		        license_number = COALESCE($4, d.license_number), status = COALESCE($5, d.status)
-		 WHERE d.public_id = $1 RETURNING `+driverColumns,
-		publicID, fields.FullName, fields.Phone, fields.LicenseNumber, fields.Status).Scan(driverDests(&driver)...)
+		`UPDATE drivers AS d SET `+strings.Join(assignments, ", ")+` WHERE d.public_id = $1 RETURNING `+driverColumns,
+		args...).Scan(driverDests(&driver)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Driver{}, ErrNotFound
 	}
-	return driver, mapLicenseError(err)
+	return driver, mapDriverError(err)
 }
 
 func (r *Repository) ListMaintenance(ctx context.Context, carPublicID string) ([]Block, error) {
@@ -488,7 +526,10 @@ func carDests(car *Car) []any {
 
 func driverDests(driver *Driver) []any {
 	return []any{&driver.ID, &driver.PublicID, &driver.FullName, &driver.Phone, &driver.LicenseNumber,
-		&driver.Status, &driver.CreatedAt, &driver.UpdatedAt}
+		&driver.Status, &driver.CreatedAt, &driver.UpdatedAt,
+		&driver.KtpNumber, &driver.Email, &driver.Phone2, &driver.Address, &driver.BirthDate, &driver.LicenseClass,
+		&driver.LicenseExpiresOn, &driver.EmergencyName, &driver.EmergencyPhone, &driver.Notes,
+		&driver.HasLicensePhoto, &driver.HasKtpPhoto, &driver.Complete}
 }
 
 func mapLicenseError(err error) error {
@@ -535,3 +576,130 @@ func (r *Repository) CarExists(ctx context.Context, publicID string) (bool, erro
 	err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cars WHERE public_id = $1)`, publicID).Scan(&exists)
 	return exists, err
 }
+
+func (r *Repository) GetDriver(ctx context.Context, publicID string) (Driver, error) {
+	var driver Driver
+	err := r.db.QueryRow(ctx, `SELECT `+driverColumns+` FROM drivers d WHERE d.public_id = $1`, publicID).Scan(driverDests(&driver)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Driver{}, ErrNotFound
+	}
+	return driver, err
+}
+
+type assignments struct {
+	columns []string
+	values  []string
+	args    []any
+}
+
+func driverSet(fields DriverFields, firstArg int) assignments {
+	var set assignments
+	add := func(column string, value *string, cast string) {
+		if value == nil {
+			return
+		}
+		set.columns = append(set.columns, column)
+		if *value == "" {
+			set.values = append(set.values, "NULL")
+			return
+		}
+		set.args = append(set.args, *value)
+		set.values = append(set.values, fmt.Sprintf("$%d%s", firstArg+len(set.args)-1, cast))
+	}
+	add("full_name", fields.FullName, "")
+	add("phone", fields.Phone, "")
+	add("license_number", fields.LicenseNumber, "")
+	add("status", fields.Status, "")
+	add("ktp_number", fields.KtpNumber, "")
+	add("email", fields.Email, "")
+	add("phone2", fields.Phone2, "")
+	add("address", fields.Address, "")
+	add("birth_date", fields.BirthDate, "::date")
+	add("license_class", fields.LicenseClass, "")
+	add("license_expires_on", fields.LicenseExpiresOn, "::date")
+	add("emergency_name", fields.EmergencyName, "")
+	add("emergency_phone", fields.EmergencyPhone, "")
+	add("notes", fields.Notes, "")
+	return set
+}
+
+func mapDriverError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "drivers_ktp_number_key" {
+		return ErrKtpTaken
+	}
+	return mapLicenseError(err)
+}
+
+func (r *Repository) DeleteDrivers(ctx context.Context, publicIDs []string) ([]string, []string, error) {
+	rows, err := r.db.Query(ctx,
+		`DELETE FROM drivers d
+		 WHERE d.public_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.driver_id = d.id)
+		 RETURNING d.public_id::text, d.license_photo_path, d.ktp_photo_path`, publicIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var deleted, paths []string
+	for rows.Next() {
+		var id string
+		var license, ktp *string
+		if err := rows.Scan(&id, &license, &ktp); err != nil {
+			return nil, nil, err
+		}
+		deleted = append(deleted, id)
+		for _, path := range []*string{license, ktp} {
+			if path != nil {
+				paths = append(paths, *path)
+			}
+		}
+	}
+	return deleted, paths, rows.Err()
+}
+
+func (r *Repository) DriverExists(ctx context.Context, publicID string) (bool, error) {
+	var exists bool
+	err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM drivers WHERE public_id = $1)`, publicID).Scan(&exists)
+	return exists, err
+}
+
+func (r *Repository) DriverDocumentPath(ctx context.Context, publicID, kind string) (*string, error) {
+	column, ok := documentColumns[kind]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	var path *string
+	err := r.db.QueryRow(ctx, `SELECT `+column+` FROM drivers WHERE public_id = $1`, publicID).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return path, err
+}
+
+func (r *Repository) SetDriverDocument(ctx context.Context, publicID, kind, path string) (Driver, *string, error) {
+	column, ok := documentColumns[kind]
+	if !ok {
+		return Driver{}, nil, ErrNotFound
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return Driver{}, nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var previous *string
+	err = tx.QueryRow(ctx, `SELECT `+column+` FROM drivers WHERE public_id = $1 FOR UPDATE`, publicID).Scan(&previous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Driver{}, nil, ErrNotFound
+	}
+	if err != nil {
+		return Driver{}, nil, err
+	}
+	var driver Driver
+	err = tx.QueryRow(ctx, `UPDATE drivers AS d SET `+column+` = $2 WHERE d.public_id = $1 RETURNING `+driverColumns, publicID, path).Scan(driverDests(&driver)...)
+	if err != nil {
+		return Driver{}, nil, err
+	}
+	return driver, previous, tx.Commit(ctx)
+}
+
+var documentColumns = map[string]string{"license": "license_photo_path", "ktp": "ktp_photo_path"}

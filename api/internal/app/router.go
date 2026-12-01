@@ -100,7 +100,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	bookingHandler.RegisterRoutes(authed, writeLimit)
 	bookingHandler.RegisterAdminRoutes(authed)
 
-	fleet.NewHandler(fleet.NewService(fleet.NewRepository(pool), photoStorage(config))).RegisterRoutes(authed)
+	fleet.NewHandler(fleet.NewService(fleet.NewRepository(pool), photoStorage(config)).WithPrivateStorage(documentStorage(config))).RegisterRoutes(authed)
 	report.NewHandler(report.NewService(report.NewRepository(pool))).RegisterRoutes(authed)
 	today.NewHandler(today.NewService(pool)).RegisterRoutes(authed)
 
@@ -112,4 +112,11 @@ func photoStorage(config platform.Config) fleet.Storage {
 		return nil
 	}
 	return fleet.NewSupabaseStorage(config.SupabaseURL, config.SupabaseServiceKey, config.SupabaseBucket)
+}
+
+func documentStorage(config platform.Config) fleet.PrivateStorage {
+	if config.SupabaseURL == "" || config.SupabaseServiceKey == "" || config.SupabasePrivateBucket == "" {
+		return nil
+	}
+	return fleet.NewSupabaseStorage(config.SupabaseURL, config.SupabaseServiceKey, config.SupabasePrivateBucket)
 }
