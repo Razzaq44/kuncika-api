@@ -23,7 +23,11 @@ type Quote struct {
 	DiscountAmount int64  `json:"discount_amount"`
 	TotalAmount    int64  `json:"total_amount"`
 	Promotion      *Brief `json:"promotion"`
+	Voucher        *Brief `json:"voucher"`
 	VoucherApplied bool   `json:"voucher_applied"`
+
+	PromotionDiscountAmount int64 `json:"promotion_discount_amount"`
+	VoucherDiscountAmount   int64 `json:"voucher_discount_amount"`
 }
 
 type QuoteQuery struct {
@@ -78,6 +82,11 @@ func (s *Service) Quote(ctx context.Context, slug string, query QuoteQuery) (Quo
 		quote.DiscountAmount = chosen.Discount
 		quote.Promotion = &chosen.Brief
 		quote.VoucherApplied = chosen.VoucherApplied
+		quote.PromotionDiscountAmount = chosen.MainDiscount
+		if chosen.Voucher != nil {
+			quote.Voucher = &chosen.Voucher.Brief
+			quote.VoucherDiscountAmount = chosen.Voucher.Discount
+		}
 	}
 	quote.TotalAmount = quote.SubtotalAmount - quote.DiscountAmount
 	return quote, nil

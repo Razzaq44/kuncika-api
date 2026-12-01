@@ -71,7 +71,7 @@ const summaryColumns = `c.id, c.public_id::text, c.slug, c.brand, c.model, c.yea
 	    SELECT p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days
 	    FROM promotions p
 	    WHERE p.code IS NULL AND ` + promotion.ActiveNow + `
-	      AND (p.car_id IS NULL OR p.car_id = c.id) AND (p.category IS NULL OR p.category = c.category)
+	      AND ` + promotion.AppliesToCar + `
 	    ORDER BY CASE WHEN p.discount_type = 'percent' THEN c.daily_rate * p.discount_value / 100 ELSE p.discount_value END DESC, p.id
 	    LIMIT 1) x)`
 
@@ -81,7 +81,7 @@ const blockingBookings = `(b.status IN ('confirmed', 'picked_up')
 const effectiveRate = `(c.daily_rate - COALESCE((
 	SELECT max(c.daily_rate * p.discount_value / 100) FROM promotions p
 	WHERE p.code IS NULL AND p.discount_type = 'percent' AND ` + promotion.ActiveNow + `
-	  AND (p.car_id IS NULL OR p.car_id = c.id) AND (p.category IS NULL OR p.category = c.category)
+	  AND ` + promotion.AppliesToCar + `
 	  AND (p.min_days IS NULL OR p.min_days <= COALESCE($8::int, 0))), 0))`
 
 const listWhere = `c.status = 'active'

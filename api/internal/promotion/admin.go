@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -14,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +38,8 @@ type Storage interface {
 	Delete(ctx context.Context, objectPath string) error
 	ObjectPath(publicURL string) (string, bool)
 }
+
+var carCategories = []string{"city", "sedan", "suv", "mpv", "luxury"}
 
 var (
 	errStorageUnavailable = platform.NewError(http.StatusServiceUnavailable, "storage_unavailable", "File storage is not configured")
@@ -71,14 +75,22 @@ type Admin struct {
 	EndsAt         *time.Time   `json:"ends_at"`
 	MaxRedemptions *int         `json:"max_redemptions"`
 	MinDays        *int         `json:"min_days"`
-	CarID          *string      `json:"car_id"`
-	Category       *string      `json:"category"`
+	Scope          string       `json:"scope"`
+	Categories     []string     `json:"categories"`
+	Cars           []CarRef     `json:"cars"`
 	Status         string       `json:"status"`
 	FlashSale      bool         `json:"flash_sale"`
+	Combinable     bool         `json:"combinable"`
 	Redeemed       int          `json:"redeemed"`
 	Live           bool         `json:"live"`
 	Banner         *AdminBanner `json:"banner"`
 	CreatedAt      time.Time    `json:"created_at"`
+}
+
+type CarRef struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	PlateNumber string `json:"plate_number"`
 }
 
 type AdminListQuery struct {
@@ -98,10 +110,12 @@ type AdminInput struct {
 	EndsAt         *time.Time `json:"ends_at"`
 	MaxRedemptions *int       `json:"max_redemptions" binding:"omitempty,gt=0"`
 	MinDays        *int       `json:"min_days" binding:"omitempty,gt=0"`
-	CarID          *string    `json:"car_id"`
-	Category       *string    `json:"category" binding:"omitempty,oneof=city sedan suv mpv luxury"`
+	Scope          string     `json:"scope" binding:"omitempty,oneof=all selected"`
+	Categories     []string   `json:"categories"`
+	CarIDs         []string   `json:"car_ids"`
 	Status         *string    `json:"status" binding:"omitempty,oneof=active inactive"`
 	FlashSale      *bool      `json:"flash_sale"`
+	Combinable     *bool      `json:"combinable"`
 }
 
 type BannerInput struct {
@@ -136,23 +150,33 @@ func NewAdminService(db *pgxpool.Pool, storage Storage) *AdminService {
 }
 
 const adminColumns = `p.public_id::text, p.code, p.name, p.discount_type, p.discount_value, p.starts_at, p.ends_at, p.max_redemptions,
-	p.min_days, (SELECT c.public_id::text FROM cars c WHERE c.id = p.car_id), p.category, p.status, p.flash_sale,
-	(SELECT count(*)::int FROM bookings rb WHERE rb.promotion_id = p.id AND rb.status NOT IN ('cancelled', 'expired')
+	p.min_days, p.scope, p.categories,
+	COALESCE((SELECT json_agg(json_build_object('id', c.public_id::text, 'name', c.brand || ' ' || c.model || ' ' || c.year, 'plate_number', c.plate_number) ORDER BY c.brand, c.model, c.year)
+	  FROM promotion_cars pc JOIN cars c ON c.id = pc.car_id WHERE pc.promotion_id = p.id), '[]'::json),
+	p.status, p.flash_sale, p.combinable,
+	(SELECT count(*)::int FROM bookings rb WHERE (rb.promotion_id = p.id OR rb.voucher_id = p.id) AND rb.status NOT IN ('cancelled', 'expired')
 	  AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now())),
 	(` + ActiveNow + `) AS live,
 	b.title, b.body, b.link, b.link_label, b.position, b.status, b.image_url, p.created_at`
 
 func scanAdmin(row pgx.Row) (Admin, error) {
 	var item Admin
+	var carsJSON []byte
 	var banner struct {
 		title, text, link, linkLabel, status, imageURL *string
 		position                                       *int
 	}
 	err := row.Scan(&item.ID, &item.Code, &item.Name, &item.DiscountType, &item.DiscountValue, &item.StartsAt, &item.EndsAt,
-		&item.MaxRedemptions, &item.MinDays, &item.CarID, &item.Category, &item.Status, &item.FlashSale, &item.Redeemed, &item.Live,
+		&item.MaxRedemptions, &item.MinDays, &item.Scope, &item.Categories, &carsJSON, &item.Status, &item.FlashSale, &item.Combinable, &item.Redeemed, &item.Live,
 		&banner.title, &banner.text, &banner.link, &banner.linkLabel, &banner.position, &banner.status, &banner.imageURL, &item.CreatedAt)
 	if err != nil {
 		return Admin{}, err
+	}
+	if err := json.Unmarshal(carsJSON, &item.Cars); err != nil {
+		return Admin{}, err
+	}
+	if item.Categories == nil {
+		item.Categories = []string{}
 	}
 	if banner.title != nil {
 		item.Banner = &AdminBanner{Title: *banner.title, Text: *banner.text, Link: *banner.link, LinkLabel: *banner.linkLabel, Position: *banner.position, Status: *banner.status, ImageURL: banner.imageURL}
@@ -216,9 +240,6 @@ func validate(input *AdminInput) error {
 	if input.StartsAt != nil && input.EndsAt != nil && !input.EndsAt.After(*input.StartsAt) {
 		return platform.InvalidRequest(gin.H{"ends_at": "must be after the start"})
 	}
-	if input.CarID != nil && input.Category != nil {
-		return platform.InvalidRequest(gin.H{"category": "a promotion applies to one car or one category, not both"})
-	}
 	if input.FlashSale != nil && *input.FlashSale {
 		switch {
 		case input.Code != nil:
@@ -229,13 +250,47 @@ func validate(input *AdminInput) error {
 			return platform.InvalidRequest(gin.H{"max_redemptions": "a flash sale needs a quota"})
 		}
 	}
-	if input.CarID != nil {
-		id, ok := platform.ParsePublicID(*input.CarID)
-		if !ok {
-			return platform.InvalidRequest(gin.H{"car_id": "unknown car"})
-		}
-		input.CarID = &id
+	return validateScope(input)
+}
+
+func validateScope(input *AdminInput) error {
+	if input.Scope == "" {
+		input.Scope = "all"
 	}
+	if input.Scope == "all" {
+		if len(input.Categories) > 0 || len(input.CarIDs) > 0 {
+			return platform.InvalidRequest(gin.H{"scope": "all cars takes no types and no cars"})
+		}
+		return nil
+	}
+	if len(input.Categories) == 0 && len(input.CarIDs) == 0 {
+		return platform.InvalidRequest(gin.H{"scope": "choose at least one type or one car"})
+	}
+	seenType := map[string]bool{}
+	types := make([]string, 0, len(input.Categories))
+	for _, category := range input.Categories {
+		if !slices.Contains(carCategories, category) {
+			return platform.InvalidRequest(gin.H{"categories": "unknown type: " + category})
+		}
+		if !seenType[category] {
+			seenType[category] = true
+			types = append(types, category)
+		}
+	}
+	input.Categories = types
+	seenCar := map[string]bool{}
+	cars := make([]string, 0, len(input.CarIDs))
+	for _, raw := range input.CarIDs {
+		id, ok := platform.ParsePublicID(raw)
+		if !ok {
+			return platform.InvalidRequest(gin.H{"car_ids": "unknown car"})
+		}
+		if !seenCar[id] {
+			seenCar[id] = true
+			cars = append(cars, id)
+		}
+	}
+	input.CarIDs = cars
 	return nil
 }
 
@@ -252,32 +307,56 @@ func (s *AdminService) write(ctx context.Context, id string, input AdminInput, c
 		startsAt = *input.StartsAt
 	}
 	flashSale := input.FlashSale != nil && *input.FlashSale
-	args := []any{input.Code, input.Name, input.DiscountType, input.DiscountValue, startsAt, input.EndsAt, input.MaxRedemptions, input.MinDays, input.CarID, input.Category, status, flashSale}
+	categories := input.Categories
+	if categories == nil {
+		categories = []string{}
+	}
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Admin{}, err
+	}
+	defer tx.Rollback(ctx)
+	if len(input.CarIDs) > 0 {
+		var found int
+		if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM cars WHERE public_id = ANY($1::uuid[])`, input.CarIDs).Scan(&found); err != nil {
+			return Admin{}, err
+		}
+		if found != len(input.CarIDs) {
+			return Admin{}, platform.InvalidRequest(gin.H{"car_ids": "unknown car"})
+		}
+	}
+	combinable := input.Combinable != nil && *input.Combinable
+	args := []any{input.Code, input.Name, input.DiscountType, input.DiscountValue, startsAt, input.EndsAt, input.MaxRedemptions, input.MinDays, input.Scope, categories, status, flashSale, combinable}
+	var rowID int64
 	var publicID string
-	var err error
 	if create {
-		err = s.db.QueryRow(ctx,
-			`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status, flash_sale)
-			 SELECT $1, $2, $3, $4, $5, $6, $7, $8, c.id, $10, $11, $12 FROM (SELECT 1) one LEFT JOIN cars c ON c.public_id = $9::uuid
-			 WHERE $9::uuid IS NULL OR c.id IS NOT NULL
-			 RETURNING public_id::text`, args...).Scan(&publicID)
+		err = tx.QueryRow(ctx,
+			`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, scope, categories, status, flash_sale, combinable)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, public_id::text`, args...).Scan(&rowID, &publicID)
 	} else {
-		err = s.db.QueryRow(ctx,
+		err = tx.QueryRow(ctx,
 			`UPDATE promotions p SET code = $2, name = $3, discount_type = $4, discount_value = $5, starts_at = $6, ends_at = $7,
-			   max_redemptions = $8, min_days = $9, car_id = (SELECT c.id FROM cars c WHERE c.public_id = $10::uuid), category = $11, status = $12, flash_sale = $13, updated_at = now()
-			 WHERE p.public_id = $1 AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM cars c WHERE c.public_id = $10::uuid))
-			 RETURNING p.public_id::text`, append([]any{id}, args...)...).Scan(&publicID)
+			   max_redemptions = $8, min_days = $9, scope = $10, categories = $11, status = $12, flash_sale = $13, combinable = $14, updated_at = now()
+			 WHERE p.public_id = $1 RETURNING p.id, p.public_id::text`, append([]any{id}, args...)...).Scan(&rowID, &publicID)
 	}
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		if input.CarID != nil {
-			return Admin{}, platform.InvalidRequest(gin.H{"car_id": "unknown car"})
-		}
 		return Admin{}, platform.ErrNotFound
 	case errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "promotions_code_key":
 		return Admin{}, errCodeTaken
 	case err != nil:
+		return Admin{}, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM promotion_cars WHERE promotion_id = $1`, rowID); err != nil {
+		return Admin{}, err
+	}
+	if len(input.CarIDs) > 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO promotion_cars (promotion_id, car_id) SELECT $1, c.id FROM cars c WHERE c.public_id = ANY($2::uuid[])`, rowID, input.CarIDs); err != nil {
+			return Admin{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return Admin{}, err
 	}
 	return s.Get(ctx, publicID)
@@ -472,6 +551,7 @@ func NewAdminHandler(service *AdminService) *AdminHandler {
 func (h *AdminHandler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.HandlerFunc) {
 	admin := authed.Group("/admin")
 	admin.GET("/promotions", platform.RequireAny("promotion.manage", "voucher.manage"), h.list)
+	admin.GET("/promotions/cars", platform.RequireAny("promotion.manage", "voucher.manage"), h.cars)
 	admin.POST("/promotions", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.create)
 	admin.POST("/promotions/delete", platform.RequireAny("promotion.manage", "voucher.manage"), writeLimit, h.deleteMany)
 	admin.GET("/promotions/:id", platform.RequireAny("promotion.manage", "voucher.manage"), h.get)
@@ -692,7 +772,7 @@ type DeleteResult struct {
 func (s *AdminService) DeleteMany(ctx context.Context, ids []string, kinds Kinds) (DeleteResult, error) {
 	rows, err := s.db.Query(ctx,
 		`DELETE FROM promotions p
-		 WHERE p.public_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.promotion_id = p.id)
+		 WHERE p.public_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.promotion_id = p.id OR b.voucher_id = p.id)
 		   AND ((p.code IS NULL AND $2::boolean) OR (p.code IS NOT NULL AND $3::boolean))
 		 RETURNING p.public_id::text, (SELECT pb.image_url FROM promotion_banners pb WHERE pb.promotion_id = p.id)`, ids, kinds.Promotions, kinds.Vouchers)
 	if err != nil {
@@ -837,4 +917,46 @@ func (s *AdminService) HasCode(ctx context.Context, id string) (bool, error) {
 		return false, platform.ErrNotFound
 	}
 	return voucher, err
+}
+
+type CarSearch struct {
+	Query *string `form:"q" binding:"omitempty,max=100"`
+}
+
+func (s *AdminService) SearchCars(ctx context.Context, query *string) ([]CarRef, error) {
+	rows, err := s.db.Query(ctx,
+		`SELECT c.public_id::text, c.brand || ' ' || c.model || ' ' || c.year, c.plate_number
+		 FROM cars c
+		 WHERE c.status = 'active' AND ($1::text IS NULL OR c.brand || ' ' || c.model || ' ' || c.plate_number ILIKE '%' || $1 || '%')
+		 ORDER BY c.brand, c.model, c.year LIMIT 30`, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []CarRef{}
+	for rows.Next() {
+		var car CarRef
+		if err := rows.Scan(&car.ID, &car.Name, &car.PlateNumber); err != nil {
+			return nil, err
+		}
+		list = append(list, car)
+	}
+	return list, rows.Err()
+}
+
+func (h *AdminHandler) cars(c *gin.Context) {
+	var query CarSearch
+	if err := c.ShouldBindQuery(&query); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	if query.Query != nil && strings.TrimSpace(*query.Query) == "" {
+		query.Query = nil
+	}
+	list, err := h.service.SearchCars(c.Request.Context(), query.Query)
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	platform.OK(c, http.StatusOK, list)
 }

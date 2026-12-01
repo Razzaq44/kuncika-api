@@ -224,7 +224,7 @@ func expectError(t *testing.T, r response, status int, code string) {
 
 func resetDefaults(t *testing.T) {
 	t.Helper()
-	mustExec(t, "TRUNCATE users, cars, drivers, payment_notifications RESTART IDENTITY CASCADE")
+	mustExec(t, "TRUNCATE users, cars, drivers, payment_notifications, promotions RESTART IDENTITY CASCADE")
 	fakeSnap.reset()
 	fakeStore.reset()
 	fakeMail.reset()

@@ -19,6 +19,7 @@ type promoSpec struct {
 	carID          *int64
 	category       string
 	status         string
+	combinable     bool
 }
 
 func hours(n int) *int { return &n }
@@ -45,11 +46,22 @@ func newPromotion(t *testing.T, spec promoSpec) int64 {
 	if spec.endsHours != nil {
 		ends = time.Now().Add(time.Duration(*spec.endsHours) * time.Hour)
 	}
-	return scalar[int64](t,
-		`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+	scope, categories := "all", []string{}
+	switch {
+	case spec.carID != nil:
+		scope = "selected"
+	case category != nil:
+		scope, categories = "selected", []string{spec.category}
+	}
+	id := scalar[int64](t,
+		`INSERT INTO promotions (code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, scope, categories, status, combinable)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
 		code, spec.name, spec.kind, spec.value, time.Now().Add(time.Duration(spec.startsHours)*time.Hour), ends,
-		spec.maxRedemptions, spec.minDays, spec.carID, category, spec.status)
+		spec.maxRedemptions, spec.minDays, scope, categories, spec.status, spec.combinable)
+	if spec.carID != nil {
+		mustExec(t, `INSERT INTO promotion_cars (promotion_id, car_id) VALUES ($1, $2)`, id, *spec.carID)
+	}
+	return id
 }
 
 func quotePath(slug string, startOffset, endOffset int, extra string) string {

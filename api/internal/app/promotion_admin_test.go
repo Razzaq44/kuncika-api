@@ -51,11 +51,12 @@ func TestCreatingAPromotion(t *testing.T) {
 	resetDefaults(t)
 	_, token := newSuperadmin(t)
 
-	r := createPromotion(t, token, map[string]any{"code": "YEAREND", "max_redemptions": 50, "min_days": 2, "category": "suv", "ends_at": time.Now().Add(72 * time.Hour).Format(time.RFC3339)})
+	r := createPromotion(t, token, map[string]any{"code": "YEAREND", "max_redemptions": 50, "min_days": 2, "scope": "selected", "categories": []string{"suv"}, "ends_at": time.Now().Add(72 * time.Hour).Format(time.RFC3339)})
 	expectStatus(t, r, 201)
 	eq(t, r.str("data", "name"), "Year-end", "name")
 	eq(t, r.str("data", "code"), "YEAREND", "code")
-	eq(t, r.str("data", "category"), "suv", "category")
+	eq(t, r.str("data", "scope"), "selected", "scope")
+	eq(t, stringsAt(t, r, "data", "categories")[0], "suv", "category")
 	eq(t, r.str("data", "status"), "active", "status defaults to active")
 	eq(t, r.num("data", "redeemed"), 0, "redeemed")
 	if r.get("data", "live") != true {
@@ -67,9 +68,9 @@ func TestCreatingAPromotion(t *testing.T) {
 
 	t.Run("for one car", func(t *testing.T) {
 		carID := newCar(t, "honda-brio", 350000, 0)
-		r := createPromotion(t, token, map[string]any{"name": "One car", "car_id": publicOf("cars", carID)})
+		r := createPromotion(t, token, map[string]any{"name": "One car", "scope": "selected", "car_ids": []string{publicOf("cars", carID)}})
 		expectStatus(t, r, 201)
-		eq(t, r.str("data", "car_id"), publicOf("cars", carID), "car")
+		eq(t, r.str("data", "cars", 0, "id"), publicOf("cars", carID), "car")
 	})
 	t.Run("the code is trimmed, and a blank code means automatic", func(t *testing.T) {
 		r := createPromotion(t, token, map[string]any{"name": "Auto", "code": "   "})
@@ -91,7 +92,7 @@ func TestPromotionInputIsChecked(t *testing.T) {
 	resetDefaults(t)
 	_, token := newSuperadmin(t)
 	createPromotion(t, token, map[string]any{"code": "TAKEN"})
-	carID := newCar(t, "honda-brio", 350000, 0)
+	newCar(t, "honda-brio", 350000, 0)
 	start := time.Now().Add(24 * time.Hour)
 
 	invalid := map[string]map[string]any{
@@ -103,9 +104,10 @@ func TestPromotionInputIsChecked(t *testing.T) {
 		"a code that is too short":  {"code": "ab"},
 		"a code with a space":       {"code": "a b c"},
 		"an end before the start":   {"starts_at": start.Format(time.RFC3339), "ends_at": start.Add(-time.Hour).Format(time.RFC3339)},
-		"a car and a category":      {"car_id": publicOf("cars", carID), "category": "suv"},
-		"a car that does not exist": {"car_id": "00000000-0000-0000-0000-000000000000"},
-		"an unknown category":       {"category": "boat"},
+		"a car that does not exist": {"scope": "selected", "car_ids": []string{"00000000-0000-4000-8000-000000000000"}},
+		"an unknown car type":       {"scope": "selected", "categories": []string{"boat"}},
+		"selected with nothing":     {"scope": "selected"},
+		"all cars with a type":      {"scope": "all", "categories": []string{"suv"}},
 		"a zero redemption limit":   {"max_redemptions": 0},
 	}
 	for name, overrides := range invalid {
@@ -161,7 +163,7 @@ func TestListingAndReadingPromotions(t *testing.T) {
 func TestReplacingAPromotion(t *testing.T) {
 	resetDefaults(t)
 	_, token := newSuperadmin(t)
-	created := createPromotion(t, token, map[string]any{"min_days": 3, "category": "mpv", "ends_at": time.Now().Add(48 * time.Hour).Format(time.RFC3339)})
+	created := createPromotion(t, token, map[string]any{"min_days": 3, "scope": "selected", "categories": []string{"mpv"}, "ends_at": time.Now().Add(48 * time.Hour).Format(time.RFC3339)})
 	id := created.str("data", "id")
 
 	r := call(t, "PUT", promotionsPath+"/"+id, token, promotionBody(map[string]any{"name": "Renamed", "discount_type": "fixed", "discount_value": 75000, "status": "inactive"}))
@@ -170,7 +172,7 @@ func TestReplacingAPromotion(t *testing.T) {
 	eq(t, r.str("data", "discount_type"), "fixed", "type")
 	eq(t, r.num("data", "discount_value"), 75000, "value")
 	eq(t, r.str("data", "status"), "inactive", "status")
-	if r.get("data", "min_days") != nil || r.get("data", "category") != nil || r.get("data", "ends_at") != nil {
+	if r.get("data", "min_days") != nil || r.get("data", "scope") != "all" || r.get("data", "ends_at") != nil {
 		t.Fatalf("a replace clears what it leaves out: %v", r.get("data"))
 	}
 	t.Run("it keeps its banner", func(t *testing.T) {

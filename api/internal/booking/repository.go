@@ -53,6 +53,8 @@ type Booking struct {
 	DiscountAmount int64           `json:"discount_amount"`
 	TotalAmount    int64           `json:"total_amount"`
 	Promotion      *PromotionBrief `json:"promotion"`
+	Voucher        *PromotionBrief `json:"voucher"`
+	VoucherAmount  int64           `json:"voucher_discount_amount"`
 	HoldExpiresAt  *time.Time      `json:"hold_expires_at"`
 	CreatedAt      time.Time       `json:"created_at"`
 }
@@ -128,10 +130,12 @@ type rowQuerier interface {
 
 type bookingRow struct {
 	Booking
-	start     time.Time
-	end       time.Time
-	promoName *string
-	promoCode *string
+	start       time.Time
+	end         time.Time
+	promoName   *string
+	promoCode   *string
+	voucherName *string
+	voucherCode *string
 }
 
 const carThumbnail = `(SELECT cp.url FROM car_photos cp WHERE cp.car_id = c.id ORDER BY cp.position, cp.id LIMIT 1)`
@@ -141,7 +145,8 @@ const bookingColumns = `b.id, b.public_id::text, b.code, b.status,
 	(SELECT public_id::text FROM drivers WHERE id = b.driver_id), b.rental_type,
 	lower(b.period), upper(b.period), b.days, b.daily_rate, b.driver_daily_fee,
 	b.subtotal_amount, b.discount_amount, b.total_amount, b.hold_expires_at, b.created_at,
-	(SELECT p.name FROM promotions p WHERE p.id = b.promotion_id), (SELECT p.code FROM promotions p WHERE p.id = b.promotion_id)`
+	(SELECT p.name FROM promotions p WHERE p.id = b.promotion_id), (SELECT p.code FROM promotions p WHERE p.id = b.promotion_id),
+	(SELECT p.name FROM promotions p WHERE p.id = b.voucher_id), (SELECT p.code FROM promotions p WHERE p.id = b.voucher_id), b.voucher_discount`
 
 const expireStaleHolds = `WITH expired AS (
 		UPDATE bookings SET status = 'expired'
@@ -229,19 +234,22 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 	if err != nil {
 		return Booking{}, false, err
 	}
-	var promotionID *int64
-	var discount int64
+	var promotionID, voucherID *int64
+	var discount, voucherDiscount int64
 	if chosen != nil {
 		promotionID, discount = &chosen.ID, chosen.Discount
+		if chosen.Voucher != nil {
+			voucherID, voucherDiscount = &chosen.Voucher.ID, chosen.Voucher.Discount
+		}
 	}
 
 	var bookingID int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO bookings (code, user_id, car_id, driver_id, rental_type, period, daily_rate, driver_daily_fee, hold_expires_at, promotion_id, discount_amount)
-		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10), $11, $12)
+		`INSERT INTO bookings (code, user_id, car_id, driver_id, rental_type, period, daily_rate, driver_daily_fee, hold_expires_at, promotion_id, discount_amount, voucher_id, voucher_discount)
+		 VALUES ($1, $2, $3, $4, $5, `+periodAt(6, 7)+`, $8, $9, now() + make_interval(mins => $10), $11, $12, $13, $14)
 		 RETURNING id`,
 		newCode(codePrefixFor(params)), params.UserID, carID, driverID, params.RentalType,
-		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutesFor(params), promotionID, discount).Scan(&bookingID)
+		params.Start, params.End, dailyRate, chargedDriverFee, holdMinutesFor(params), promotionID, discount, voucherID, voucherDiscount).Scan(&bookingID)
 	if err != nil {
 		return Booking{}, false, mapExclusionError(err)
 	}
@@ -413,13 +421,17 @@ func (r *Repository) Cancel(ctx context.Context, publicID string, userID int64, 
 func (row *bookingRow) dests() []any {
 	return []any{&row.ID, &row.PublicID, &row.Code, &row.Status, &row.CarID, &row.DriverID, &row.RentalType,
 		&row.start, &row.end, &row.Days, &row.DailyRate, &row.DriverDailyFee,
-		&row.SubtotalAmount, &row.DiscountAmount, &row.TotalAmount, &row.HoldExpiresAt, &row.CreatedAt, &row.promoName, &row.promoCode}
+		&row.SubtotalAmount, &row.DiscountAmount, &row.TotalAmount, &row.HoldExpiresAt, &row.CreatedAt, &row.promoName, &row.promoCode, &row.voucherName, &row.voucherCode, &row.VoucherAmount}
 }
 
 func (row *bookingRow) booking() Booking {
 	row.StartDate = row.start.Format(time.DateOnly)
 	row.EndDate = row.end.Format(time.DateOnly)
 	row.Promotion = nil
+	row.Voucher = nil
+	if row.voucherName != nil {
+		row.Voucher = &PromotionBrief{Name: *row.voucherName, Code: row.voucherCode}
+	}
 	if row.promoName != nil {
 		row.Promotion = &PromotionBrief{Name: *row.promoName, Code: row.promoCode}
 	}

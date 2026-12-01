@@ -104,8 +104,8 @@ paths:
       summary: Price a rental before booking
       description: >-
         Returns the days, the subtotal, the discount and the total for a car, dates and rental type, with the promotion that
-        would apply. One promotion applies per booking: the one with the largest discount among the automatic promotions and a valid `voucher_code`;
-        `voucher_applied` says whether the code was the one used. An invalid code answers 400 with the reason under `details.voucher_code`.
+        would apply. Usually one discount applies: the largest among the automatic promotions and a valid `voucher_code`. When the best automatic promotion and the voucher are both marked as combinable, they apply together, the voucher on what is left after the promotion; then `promotion` is the automatic promotion, `voucher` is the voucher, and the two discount amounts add up to `discount_amount`.
+        `voucher_applied` says whether the code was used (alone or together). An invalid code answers 400 with the reason under `details.voucher_code`.
         The quote is not a reservation; the booking is priced again when it is created.
       security: []
       parameters:
@@ -914,6 +914,20 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /admin/promotions/cars:
+    get:
+      tags: [Promotions]
+      summary: Active cars to choose from for a promotion or voucher
+      description: Up to 30 active cars by name, matched on brand, model or plate. It needs no car permission, only one of the two that manage promotions and vouchers.
+      x-permission: promotion.manage|voucher.manage
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: q, in: query, description: "Case-insensitive match on brand, model or plate.", schema: {type: string, maxLength: 100}}
+      responses:
+        '200': {description: Cars, content: {application/json: {schema: {$ref: '#/components/schemas/PromotionCarListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/promotions/delete:
     post:
       tags: [Promotions]
@@ -1515,7 +1529,7 @@ components:
         min_days: {type: integer, nullable: true}
     Quote:
       type: object
-      required: [days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, voucher_applied]
+      required: [days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, voucher, voucher_applied, promotion_discount_amount, voucher_discount_amount]
       properties:
         days: {type: integer}
         daily_rate: {type: integer, format: int64}
@@ -1527,7 +1541,14 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Promotion'
-        voucher_applied: {type: boolean, description: "True when the code in the request is the promotion that applies; false when no code was sent or when an automatic promotion gives a larger discount."}
+        voucher:
+          nullable: true
+          description: The voucher applied together with the promotion; null when the voucher applies alone (it is then `promotion`) or none was used.
+          allOf:
+            - $ref: '#/components/schemas/Promotion'
+        voucher_applied: {type: boolean, description: "True when the code in the request was used, alone or together with a promotion; false when no code was sent or when an automatic promotion gives a larger discount."}
+        promotion_discount_amount: {type: integer, format: int64, description: The part of the discount that comes from `promotion`.}
+        voucher_discount_amount: {type: integer, format: int64, description: The part that comes from `voucher`; 0 when there is none.}
     QuoteResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Quote'}}}
     BookingPromotion:
       type: object
@@ -1581,7 +1602,7 @@ components:
         image_url: {type: string, nullable: true, description: "The banner image (JPEG or PNG, up to 5 MB, 16:5, 1600 x 500 px is the standard), set with POST .../banner/image; null when it has none."}
     AdminPromotion:
       type: object
-      required: [id, code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, car_id, category, status, flash_sale, redeemed, live, banner, created_at]
+      required: [id, code, name, discount_type, discount_value, starts_at, ends_at, max_redemptions, min_days, scope, categories, cars, status, flash_sale, combinable, redeemed, live, banner, created_at]
       properties:
         id: {type: string, format: uuid}
         code: {type: string, nullable: true, description: A voucher code; null means the promotion applies automatically.}
@@ -1592,14 +1613,24 @@ components:
         ends_at: {type: string, format: date-time, nullable: true}
         max_redemptions: {type: integer, nullable: true}
         min_days: {type: integer, nullable: true}
-        car_id: {type: string, format: uuid, nullable: true}
-        category: {type: string, nullable: true, enum: [city, sedan, suv, mpv, luxury, null]}
+        scope: {type: string, enum: [all, selected], description: "Which cars it applies to: every car, or the selected ones, which are the cars of the listed types together with the listed cars."}
+        categories: {type: array, items: {type: string, enum: [city, sedan, suv, mpv, luxury]}, description: Set when the scope is selected.}
+        cars: {type: array, items: {$ref: '#/components/schemas/PromotionCar'}, description: "Set when the scope is selected. A promotion whose types and cars are all gone matches nothing."}
+        combinable: {type: boolean, description: "True when it may be used together with the other kind: a promotion with a voucher, a voucher with a promotion. Both must say yes."}
         status: {$ref: '#/components/schemas/ActiveStatus'}
         flash_sale: {type: boolean, description: A promotion for a limited time and quota; never a voucher.}
         redeemed: {type: integer, description: Bookings that currently hold or used this promotion.}
         live: {type: boolean, description: "True when the promotion is active, started, not ended and not used up."}
         banner: {allOf: [{$ref: '#/components/schemas/AdminPromotionBanner'}], nullable: true}
         created_at: {type: string, format: date-time}
+    PromotionCar:
+      type: object
+      required: [id, name, plate_number]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, description: "Brand, model and year."}
+        plate_number: {type: string}
+    PromotionCarListResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/PromotionCar'}}}}
     AdminPromotionResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AdminPromotion'}}}
     AdminPromotionListResponse:
       type: object
@@ -1762,8 +1793,10 @@ components:
         ends_at: {type: string, format: date-time, nullable: true, description: Must be after the start.}
         max_redemptions: {type: integer, minimum: 1, nullable: true}
         min_days: {type: integer, minimum: 1, nullable: true}
-        car_id: {type: string, format: uuid, nullable: true, description: One car; not together with a category.}
-        category: {type: string, nullable: true, enum: [city, sedan, suv, mpv, luxury, null]}
+        scope: {type: string, enum: [all, selected], description: "Default all. All takes no types and no cars; selected needs at least one type or one car, and may have both."}
+        combinable: {type: boolean, description: "Default false. See the same field of a promotion."}
+        categories: {type: array, items: {type: string, enum: [city, sedan, suv, mpv, luxury]}}
+        car_ids: {type: array, items: {type: string, format: uuid}}
         status: {$ref: '#/components/schemas/ActiveStatus'}
         flash_sale: {type: boolean, description: "Default false. A flash sale needs an end time and a quota (max_redemptions) and cannot carry a code."}
     PromotionStatusRequest:
@@ -1817,7 +1850,7 @@ components:
         voucher_code: {type: string, maxLength: 40, description: "Optional. A valid code is used when it gives a larger discount than an automatic promotion; an invalid one answers 400 under `details.voucher_code`."}
     Booking:
       type: object
-      required: [id, code, status, car_id, driver_id, rental_type, start_date, end_date, days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, hold_expires_at, created_at]
+      required: [id, code, status, car_id, driver_id, rental_type, start_date, end_date, days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, voucher, voucher_discount_amount, hold_expires_at, created_at]
       properties:
         id: {type: string, format: uuid}
         code: {type: string, example: RC-20261127-X7K2AB}
@@ -1837,6 +1870,12 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/BookingPromotion'
+        voucher:
+          nullable: true
+          description: The voucher used together with `promotion`; null when there is none.
+          allOf:
+            - $ref: '#/components/schemas/BookingPromotion'
+        voucher_discount_amount: {type: integer, format: int64, description: The part of `discount_amount` that comes from `voucher`.}
         hold_expires_at: {type: string, format: date-time, nullable: true}
         created_at: {type: string, format: date-time}
     BookingResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Booking'}}}

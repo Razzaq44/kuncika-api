@@ -17,8 +17,12 @@ const (
 const ActiveNow = `p.status = 'active' AND p.starts_at <= now() AND (p.ends_at IS NULL OR p.ends_at > now())
 	AND (p.max_redemptions IS NULL OR (
 	    SELECT count(*) FROM bookings rb
-	    WHERE rb.promotion_id = p.id AND rb.status NOT IN ('cancelled', 'expired')
+	    WHERE (rb.promotion_id = p.id OR rb.voucher_id = p.id) AND rb.status NOT IN ('cancelled', 'expired')
 	      AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now())) < p.max_redemptions)`
+
+const AppliesToCar = `(p.scope = 'all'
+	OR (p.scope = 'selected' AND (c.category = ANY(p.categories)
+	    OR EXISTS (SELECT 1 FROM promotion_cars pc WHERE pc.promotion_id = p.id AND pc.car_id = c.id))))`
 
 type Brief struct {
 	Name          string     `json:"name"`
@@ -29,11 +33,19 @@ type Brief struct {
 	MinDays       *int       `json:"min_days"`
 }
 
+type Part struct {
+	ID       int64
+	Brief    Brief
+	Discount int64
+}
+
 type Chosen struct {
 	ID             int64
 	Brief          Brief
 	Discount       int64
+	MainDiscount   int64
 	VoucherApplied bool
+	Voucher        *Part
 }
 
 type ChooseInput struct {
@@ -74,12 +86,11 @@ func Choose(ctx context.Context, q querier, in ChooseInput) (*Chosen, error) {
 		lock = " FOR UPDATE OF p"
 	}
 	rows, err := q.Query(ctx,
-		`SELECT p.id, p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days
+		`SELECT p.id, p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days, p.combinable
 		 FROM promotions p JOIN cars c ON c.id = $1
 		 WHERE `+ActiveNow+`
 		   AND (p.min_days IS NULL OR p.min_days <= $2)
-		   AND (p.car_id IS NULL OR p.car_id = c.id)
-		   AND (p.category IS NULL OR p.category = c.category)
+		   AND `+AppliesToCar+`
 		   AND (p.code IS NULL OR lower(p.code) = lower($3))
 		 ORDER BY p.id`+lock,
 		in.CarID, in.Days, in.Code)
@@ -88,22 +99,26 @@ func Choose(ctx context.Context, q querier, in ChooseInput) (*Chosen, error) {
 	}
 	defer rows.Close()
 
-	var best, voucher *Chosen
+	type candidate struct {
+		part       Part
+		combinable bool
+	}
+	var autos []candidate
+	var voucher *candidate
 	for rows.Next() {
-		var candidate Chosen
-		if err := rows.Scan(&candidate.ID, &candidate.Brief.Name, &candidate.Brief.Code, &candidate.Brief.DiscountType,
-			&candidate.Brief.DiscountValue, &candidate.Brief.EndsAt, &candidate.Brief.MinDays); err != nil {
+		var found candidate
+		if err := rows.Scan(&found.part.ID, &found.part.Brief.Name, &found.part.Brief.Code, &found.part.Brief.DiscountType,
+			&found.part.Brief.DiscountValue, &found.part.Brief.EndsAt, &found.part.Brief.MinDays, &found.combinable); err != nil {
 			return nil, err
 		}
-		candidate.Discount = Discount(candidate.Brief.DiscountType, candidate.Brief.DiscountValue, in.Subtotal)
-		if candidate.Brief.Code != nil {
-			c := candidate
+		found.part.Discount = Discount(found.part.Brief.DiscountType, found.part.Brief.DiscountValue, in.Subtotal)
+		if found.part.Brief.Code != nil {
+			c := found
 			voucher = &c
 			continue
 		}
-		if candidate.Discount > 0 && (best == nil || candidate.Discount > best.Discount) {
-			c := candidate
-			best = &c
+		if found.part.Discount > 0 {
+			autos = append(autos, found)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -119,14 +134,29 @@ func Choose(ctx context.Context, q querier, in ChooseInput) (*Chosen, error) {
 			}
 			return nil, &InvalidVoucher{Reason: reason}
 		}
-		if voucher.Discount == 0 {
+		if voucher.part.Discount == 0 {
 			return nil, &InvalidVoucher{Reason: "this code does not reduce the price of this rental"}
 		}
-		if best != nil && best.Discount > voucher.Discount {
-			return best, nil
+	}
+
+	var best *Chosen
+	consider := func(option Chosen) {
+		if best == nil || option.Discount > best.Discount {
+			best = &option
 		}
-		voucher.VoucherApplied = true
-		return voucher, nil
+	}
+	if voucher != nil {
+		consider(Chosen{ID: voucher.part.ID, Brief: voucher.part.Brief, Discount: voucher.part.Discount, MainDiscount: voucher.part.Discount, VoucherApplied: true})
+	}
+	for _, auto := range autos {
+		if voucher != nil && auto.combinable && voucher.combinable {
+			second := Discount(voucher.part.Brief.DiscountType, voucher.part.Brief.DiscountValue, in.Subtotal-auto.part.Discount)
+			if second > 0 {
+				consider(Chosen{ID: auto.part.ID, Brief: auto.part.Brief, Discount: auto.part.Discount + second, MainDiscount: auto.part.Discount, VoucherApplied: true,
+					Voucher: &Part{ID: voucher.part.ID, Brief: voucher.part.Brief, Discount: second}})
+			}
+		}
+		consider(Chosen{ID: auto.part.ID, Brief: auto.part.Brief, Discount: auto.part.Discount, MainDiscount: auto.part.Discount})
 	}
 	return best, nil
 }
@@ -136,16 +166,13 @@ func explain(ctx context.Context, q querier, in ChooseInput) (string, error) {
 	var startsAt time.Time
 	var endsAt *time.Time
 	var minDays *int
-	var forCar *int64
-	var forCategory *string
-	var carCategory string
 	var redeemed, limit *int
 	err := q.QueryRow(ctx,
-		`SELECT p.status, p.starts_at, p.ends_at, p.min_days, p.car_id, p.category, c.category, p.max_redemptions,
-		        (SELECT count(*)::int FROM bookings rb WHERE rb.promotion_id = p.id AND rb.status NOT IN ('cancelled', 'expired')
+		`SELECT p.status, p.starts_at, p.ends_at, p.min_days, p.max_redemptions,
+		        (SELECT count(*)::int FROM bookings rb WHERE (rb.promotion_id = p.id OR rb.voucher_id = p.id) AND rb.status NOT IN ('cancelled', 'expired')
 		          AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now()))
 		 FROM promotions p, cars c WHERE lower(p.code) = lower($1) AND c.id = $2`,
-		in.Code, in.CarID).Scan(&status, &startsAt, &endsAt, &minDays, &forCar, &forCategory, &carCategory, &limit, &redeemed)
+		in.Code, in.CarID).Scan(&status, &startsAt, &endsAt, &minDays, &limit, &redeemed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "this code does not exist", nil
 	}
