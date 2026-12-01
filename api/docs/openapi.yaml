@@ -2454,7 +2454,7 @@ components:
         base_amount: {type: integer, format: int64, description: Payments received minus amounts refunded}
         commission_amount: {type: integer, format: int64, description: Accrued minus reversed commission}
         mdr_amount: {type: integer, format: int64, description: Gateway fees (MDR) of the accrued payments}
-        operator_amount: {type: integer, format: int64, description: base_amount minus mdr_amount minus commission_amount}
+        operator_amount: {type: integer, format: int64, description: "base_amount minus mdr_amount minus commission_amount"}
         accrued_commission: {type: integer, format: int64}
         reversed_commission: {type: integer, format: int64}
         entries: {type: integer}
@@ -2469,7 +2469,7 @@ components:
         kind: {type: string, enum: [accrual, reversal]}
         base_amount: {type: integer, format: int64}
         commission_amount: {type: integer, format: int64}
-        operator_amount: {type: integer, format: int64, description: base_amount minus mdr_amount minus commission_amount}
+        operator_amount: {type: integer, format: int64, description: "base_amount minus mdr_amount minus commission_amount"}
         mdr_amount: {type: integer, format: int64, description: The gateway fee (MDR) of the payment; 0 on a reversal}
         rate_bps: {type: integer, description: The commission rate applied (the method's rate or the commission.rate_bps setting) when the payment arrived}
         flat_fee: {type: integer, format: int64, description: The commission.flat_fee setting when the payment arrived}
@@ -2483,7 +2483,7 @@ components:
         meta: {$ref: '#/components/schemas/Meta'}
     Statement:
       type: object
-      required: [id, number, status, period_start, period_end, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries, issued_at, due_date, overdue, paid_at, payment_reference, voided_at, void_reason]
+      required: [id, number, status, period_start, period_end, base_amount, commission_amount, mdr_amount, operator_amount, accrued_commission, reversed_commission, entries, issued_at, due_date, overdue, paid_at, payment_reference, voided_at, void_reason]
       properties:
         id: {type: string, format: uuid}
         number: {type: string, example: CS-00012}
@@ -2492,7 +2492,8 @@ components:
         period_end: {$ref: '#/components/schemas/Date'}
         base_amount: {type: integer, format: int64}
         commission_amount: {type: integer, format: int64, description: "What is owed; negative is a credit for the partner."}
-        operator_amount: {type: integer, format: int64}
+        mdr_amount: {type: integer, format: int64, description: "Gateway fees (MDR) of the billed payments, borne by the partner"}
+        operator_amount: {type: integer, format: int64, description: "base_amount minus mdr_amount minus commission_amount"}
         accrued_commission: {type: integer, format: int64}
         reversed_commission: {type: integer, format: int64}
         entries: {type: integer}
@@ -2512,12 +2513,13 @@ components:
         meta: {$ref: '#/components/schemas/Meta'}
     StatementPreview:
       type: object
-      required: [period_start, period_end, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries]
+      required: [period_start, period_end, base_amount, commission_amount, mdr_amount, operator_amount, accrued_commission, reversed_commission, entries]
       properties:
         period_start: {type: string, format: date, nullable: true}
         period_end: {$ref: '#/components/schemas/Date'}
         base_amount: {type: integer, format: int64}
         commission_amount: {type: integer, format: int64}
+        mdr_amount: {type: integer, format: int64}
         operator_amount: {type: integer, format: int64}
         accrued_commission: {type: integer, format: int64}
         reversed_commission: {type: integer, format: int64}

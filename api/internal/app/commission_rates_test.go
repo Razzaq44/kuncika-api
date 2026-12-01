@@ -110,3 +110,29 @@ func TestAMethodWithoutARateFollowsTheSetting(t *testing.T) {
 	eq(t, entries.num("data", 0, "commission_amount"), p.gross*500/10000, "the setting applies")
 	eq(t, entries.num("data", 0, "rate_bps"), 500, "setting rate")
 }
+
+func TestAStatementCarriesTheMdrAndWhatThePartnerKeeps(t *testing.T) {
+	reset(t)
+	_, superadmin := newSuperadmin(t)
+	expectStatus(t, putRates(t, superadmin, []map[string]any{{"payment_type": "bank_transfer", "mdr_bps": 200, "commission_bps": 1000}}), 200)
+	p := newPayable(t, 5)
+	expectStatus(t, p.notify(t, "settlement", "accept"), 200)
+	backdate(t, p.bookingID, 3)
+	mdr := p.gross * 200 / 10000
+	commission := (p.gross - mdr) * 1000 / 10000
+
+	preview := call(t, "GET", "/commission/statements/preview?period_end="+day(0), superadmin, nil)
+	expectStatus(t, preview, 200)
+	eq(t, preview.num("data", "mdr_amount"), mdr, "preview MDR")
+	eq(t, preview.num("data", "operator_amount"), p.gross-mdr-commission, "preview operator amount")
+
+	issued := issueStatement(t, superadmin, day(0))
+	expectStatus(t, issued, 201)
+	eq(t, issued.num("data", "mdr_amount"), mdr, "statement MDR")
+	eq(t, issued.num("data", "commission_amount"), commission, "statement commission")
+	eq(t, issued.num("data", "operator_amount"), p.gross-mdr-commission, "statement operator amount")
+	lines := call(t, "GET", statementPath(issued, "/entries"), superadmin, nil)
+	expectStatus(t, lines, 200)
+	eq(t, lines.num("data", 0, "mdr_amount"), mdr, "the line carries the MDR")
+}
+

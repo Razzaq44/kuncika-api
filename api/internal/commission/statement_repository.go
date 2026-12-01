@@ -20,6 +20,7 @@ type Preview struct {
 	PeriodEnd          string  `json:"period_end"`
 	BaseAmount         int64   `json:"base_amount"`
 	CommissionAmount   int64   `json:"commission_amount"`
+	MdrAmount          int64   `json:"mdr_amount"`
 	OperatorAmount     int64   `json:"operator_amount"`
 	AccruedCommission  int64   `json:"accrued_commission"`
 	ReversedCommission int64   `json:"reversed_commission"`
@@ -34,6 +35,7 @@ type Statement struct {
 	PeriodEnd          string     `json:"period_end"`
 	BaseAmount         int64      `json:"base_amount"`
 	CommissionAmount   int64      `json:"commission_amount"`
+	MdrAmount          int64      `json:"mdr_amount"`
 	OperatorAmount     int64      `json:"operator_amount"`
 	AccruedCommission  int64      `json:"accrued_commission"`
 	ReversedCommission int64      `json:"reversed_commission"`
@@ -54,10 +56,11 @@ type unbilledEntry struct {
 	kind       string
 	base       int64
 	commission int64
+	mdr        int64
 	day        time.Time
 }
 
-const statementColumns = `s.public_id::text, s.number, s.status, s.period_start, s.period_end, s.base_amount, s.commission_amount,
+const statementColumns = `s.public_id::text, s.number, s.status, s.period_start, s.period_end, s.base_amount, s.commission_amount, s.mdr_amount,
 	s.accrued_commission, s.reversed_commission, s.entries, s.issued_at, s.due_date, s.paid_at, s.payment_reference,
 	s.voided_at, s.void_reason, (s.status = 'issued' AND s.due_date < (now() AT TIME ZONE 'Asia/Jakarta')::date)`
 
@@ -65,7 +68,7 @@ const unbilledBefore = `e.statement_id IS NULL AND (e.created_at AT TIME ZONE 'A
 
 func (r *Repository) Preview(ctx context.Context, periodEnd time.Time) (Preview, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT e.id, e.kind, e.base_amount, e.commission_amount, (e.created_at AT TIME ZONE 'Asia/Jakarta')::date
+		`SELECT e.id, e.kind, e.base_amount, e.commission_amount, e.mdr_amount, (e.created_at AT TIME ZONE 'Asia/Jakarta')::date
 		 FROM commission_entries e WHERE `+unbilledBefore, periodEnd)
 	if err != nil {
 		return Preview{}, err
@@ -76,8 +79,8 @@ func (r *Repository) Preview(ctx context.Context, periodEnd time.Time) (Preview,
 	}
 	totals := totalsOf(entries)
 	preview := Preview{
-		PeriodEnd: periodEnd.Format(time.DateOnly), BaseAmount: totals.base, CommissionAmount: totals.commission,
-		OperatorAmount: totals.base - totals.commission, AccruedCommission: totals.accrued,
+		PeriodEnd: periodEnd.Format(time.DateOnly), BaseAmount: totals.base, CommissionAmount: totals.commission, MdrAmount: totals.mdr,
+		OperatorAmount: totals.base - totals.mdr - totals.commission, AccruedCommission: totals.accrued,
 		ReversedCommission: totals.reversed, Entries: len(entries),
 	}
 	if len(entries) > 0 {
@@ -98,7 +101,7 @@ func (r *Repository) Issue(ctx context.Context, actorID int64, periodEnd, dueDat
 		return Statement{}, err
 	}
 	rows, err := tx.Query(ctx,
-		`SELECT e.id, e.kind, e.base_amount, e.commission_amount, (e.created_at AT TIME ZONE 'Asia/Jakarta')::date
+		`SELECT e.id, e.kind, e.base_amount, e.commission_amount, e.mdr_amount, (e.created_at AT TIME ZONE 'Asia/Jakarta')::date
 		 FROM commission_entries e WHERE `+unbilledBefore+` ORDER BY e.id FOR UPDATE`, periodEnd)
 	if err != nil {
 		return Statement{}, err
@@ -117,11 +120,11 @@ func (r *Repository) Issue(ctx context.Context, actorID int64, periodEnd, dueDat
 		return Statement{}, err
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO commission_statements (id, number, status, period_start, period_end, base_amount, commission_amount,
+		`INSERT INTO commission_statements (id, number, status, period_start, period_end, base_amount, commission_amount, mdr_amount,
 		        accrued_commission, reversed_commission, entries, issued_by, due_date)
-		 VALUES ($1, $2, 'issued', $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		 VALUES ($1, $2, 'issued', $3, $4, $5, $6, $12, $7, $8, $9, $10, $11)`,
 		id, fmt.Sprintf("CS-%05d", id), totals.start, periodEnd, totals.base, totals.commission,
-		totals.accrued, totals.reversed, len(entries), actorID, dueDate)
+		totals.accrued, totals.reversed, len(entries), actorID, dueDate, totals.mdr)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -213,7 +216,7 @@ func (r *Repository) Statements(ctx context.Context, status *string, limit, offs
 	for rows.Next() {
 		var statement Statement
 		if err := rows.Scan(&statement.ID, &statement.Number, &statement.Status, &statement.periodStart, &statement.periodEnd,
-			&statement.BaseAmount, &statement.CommissionAmount, &statement.AccruedCommission, &statement.ReversedCommission,
+			&statement.BaseAmount, &statement.CommissionAmount, &statement.MdrAmount, &statement.AccruedCommission, &statement.ReversedCommission,
 			&statement.Entries, &statement.IssuedAt, &statement.dueDate, &statement.PaidAt, &statement.PaymentReference,
 			&statement.VoidedAt, &statement.VoidReason, &statement.Overdue, &total); err != nil {
 			return nil, 0, err
@@ -291,7 +294,7 @@ func collectUnbilled(rows pgx.Rows) ([]unbilledEntry, error) {
 	entries := []unbilledEntry{}
 	for rows.Next() {
 		var entry unbilledEntry
-		if err := rows.Scan(&entry.id, &entry.kind, &entry.base, &entry.commission, &entry.day); err != nil {
+		if err := rows.Scan(&entry.id, &entry.kind, &entry.base, &entry.commission, &entry.mdr, &entry.day); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
@@ -300,8 +303,8 @@ func collectUnbilled(rows pgx.Rows) ([]unbilledEntry, error) {
 }
 
 type unbilledTotals struct {
-	start                               time.Time
-	base, commission, accrued, reversed int64
+	start                                    time.Time
+	base, commission, mdr, accrued, reversed int64
 }
 
 func totalsOf(entries []unbilledEntry) unbilledTotals {
@@ -309,6 +312,7 @@ func totalsOf(entries []unbilledEntry) unbilledTotals {
 	for index, entry := range entries {
 		totals.base += entry.base
 		totals.commission += entry.commission
+		totals.mdr += entry.mdr
 		if entry.kind == "accrual" {
 			totals.accrued += entry.commission
 		} else {
@@ -324,7 +328,7 @@ func totalsOf(entries []unbilledEntry) unbilledTotals {
 func scanStatement(row pgx.Row) (Statement, error) {
 	var statement Statement
 	err := row.Scan(&statement.ID, &statement.Number, &statement.Status, &statement.periodStart, &statement.periodEnd,
-		&statement.BaseAmount, &statement.CommissionAmount, &statement.AccruedCommission, &statement.ReversedCommission,
+		&statement.BaseAmount, &statement.CommissionAmount, &statement.MdrAmount, &statement.AccruedCommission, &statement.ReversedCommission,
 		&statement.Entries, &statement.IssuedAt, &statement.dueDate, &statement.PaidAt, &statement.PaymentReference,
 		&statement.VoidedAt, &statement.VoidReason, &statement.Overdue)
 	statement.finish()
@@ -335,5 +339,5 @@ func (s *Statement) finish() {
 	s.PeriodStart = s.periodStart.Format(time.DateOnly)
 	s.PeriodEnd = s.periodEnd.Format(time.DateOnly)
 	s.DueDate = s.dueDate.Format(time.DateOnly)
-	s.OperatorAmount = s.BaseAmount - s.CommissionAmount
+	s.OperatorAmount = s.BaseAmount - s.MdrAmount - s.CommissionAmount
 }
