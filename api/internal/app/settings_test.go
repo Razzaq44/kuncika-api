@@ -71,7 +71,7 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 
 	r := call(t, "GET", settingsPath, token, nil)
 	expectStatus(t, r, 200)
-	eq(t, r.length("data"), 10, "number of settings")
+	eq(t, r.length("data"), 14, "number of settings")
 	integers := map[string][4]int64{
 		"booking.max_rental_days":     {30, 30, 1, 365},
 		"booking.hold_minutes":        {15, 15, 1, 1440},
@@ -86,8 +86,12 @@ func TestSettingsListShowsDefaults(t *testing.T) {
 		value     string
 		maxLength int64
 	}{
-		"booking.code_prefix": {"RC", 6},
-		"email.footer":        {"", 200},
+		"booking.code_prefix":  {"RC", 6},
+		"email.footer":         {"", 200},
+		"general.partner_name": {"", 100},
+		"general.address":      {"", 200},
+		"general.phone":        {"", 30},
+		"general.email":        {"", 100},
 	}
 	for index := 0; index < r.length("data"); index++ {
 		key := r.str("data", index, "key")
