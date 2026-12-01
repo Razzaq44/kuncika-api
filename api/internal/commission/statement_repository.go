@@ -241,7 +241,7 @@ func (r *Repository) StatementEntries(ctx context.Context, publicID string, limi
 	}
 	rows, err := r.db.Query(ctx,
 		`SELECT e.public_id::text, b.public_id::text, b.code, e.kind, e.base_amount, e.commission_amount,
-		        e.base_amount - e.commission_amount, e.rate_bps, e.flat_fee, e.created_at, s.number, count(*) OVER()
+		        e.base_amount - e.mdr_amount - e.commission_amount, e.mdr_amount, e.rate_bps, e.flat_fee, e.created_at, s.number, count(*) OVER()
 		 FROM commission_entries e JOIN bookings b ON b.id = e.booking_id
 		 JOIN commission_statements s ON s.id = e.statement_id
 		 WHERE e.statement_id = $1
@@ -256,7 +256,7 @@ func (r *Repository) StatementEntries(ctx context.Context, publicID string, limi
 	for rows.Next() {
 		var entry Entry
 		if err := rows.Scan(&entry.ID, &entry.BookingID, &entry.BookingCode, &entry.Kind, &entry.BaseAmount,
-			&entry.CommissionAmount, &entry.OperatorAmount, &entry.RateBps, &entry.FlatFee, &entry.CreatedAt, &entry.Statement, &total); err != nil {
+			&entry.CommissionAmount, &entry.OperatorAmount, &entry.MdrAmount, &entry.RateBps, &entry.FlatFee, &entry.CreatedAt, &entry.Statement, &total); err != nil {
 			return nil, 0, err
 		}
 		entries = append(entries, entry)

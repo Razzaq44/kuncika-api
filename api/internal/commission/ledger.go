@@ -20,19 +20,28 @@ func Calculate(base int64, rule Rule) int64 {
 
 func Accrue(ctx context.Context, tx pgx.Tx, paymentID int64, rule Rule) error {
 	var bookingID, base int64
-	err := tx.QueryRow(ctx, `SELECT booking_id, gross_amount FROM payments WHERE id = $1`, paymentID).Scan(&bookingID, &base)
+	var paymentType *string
+	err := tx.QueryRow(ctx, `SELECT booking_id, gross_amount, payment_type FROM payments WHERE id = $1`, paymentID).Scan(&bookingID, &base, &paymentType)
 	if err != nil {
 		return err
 	}
-	amount := Calculate(base, rule)
+	mdrBps, commissionBps, err := ratesFor(ctx, tx, paymentType)
+	if err != nil {
+		return err
+	}
+	mdr := base * int64(mdrBps) / basisPoints
+	if commissionBps != nil {
+		rule.RateBps = *commissionBps
+	}
+	amount := Calculate(base-mdr, rule)
 	if amount == 0 {
 		return nil
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO commission_entries (booking_id, payment_id, kind, base_amount, commission_amount, rate_bps, flat_fee)
-		 VALUES ($1, $2, 'accrual', $3, $4, $5, $6)
+		`INSERT INTO commission_entries (booking_id, payment_id, kind, base_amount, commission_amount, rate_bps, flat_fee, mdr_bps, mdr_amount)
+		 VALUES ($1, $2, 'accrual', $3, $4, $5, $6, $7, $8)
 		 ON CONFLICT (payment_id, kind) DO NOTHING`,
-		bookingID, paymentID, base, amount, rule.RateBps, rule.FlatFee)
+		bookingID, paymentID, base, amount, rule.RateBps, rule.FlatFee, mdrBps, mdr)
 	return err
 }
 

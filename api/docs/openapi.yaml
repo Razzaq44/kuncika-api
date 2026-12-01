@@ -1172,6 +1172,37 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /commission/rates:
+    get:
+      tags: [Commission]
+      summary: MDR and commission rate of each payment method
+      description: |
+        One row per payment method the payment gateway can report (`bank_transfer`, `qris`, `gopay`, ...). `mdr_bps` is the
+        merchant discount rate the gateway charges on that method, in basis points (100 = 1%); the partner bears it.
+        `commission_bps` is the platform commission for that method, or `null` to follow the `commission.rate_bps` setting.
+        A payment of an unlisted method has no MDR and follows the setting.
+      x-permission: settings.manage
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The rate of every method, content: {application/json: {schema: {$ref: '#/components/schemas/CommissionRateListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Commission]
+      summary: Replace the MDR and commission rates
+      description: |
+        Send the methods to change; every method not sent goes back to no MDR and the default commission. A method with
+        `mdr_bps` 0 and `commission_bps` null is stored as nothing. Applies to payments received afterwards: a ledger entry
+        keeps the rates it was recorded with.
+      x-permission: settings.manage
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReplaceCommissionRatesRequest'}}}}
+      responses:
+        '200': {description: The rate of every method after the change, content: {application/json: {schema: {$ref: '#/components/schemas/CommissionRateListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /commission/summary:
     get:
       tags: [Commission]
@@ -1179,11 +1210,12 @@ paths:
       description: |
         The commission ledger records an `accrual` when a payment is received and a `reversal` when that payment is
         refunded (in proportion to the refund). The commission of a payment is
-        `floor(amount * commission.rate_bps / 10000) + commission.flat_fee`, never more than the payment itself, using the
-        settings in force when the payment arrived. The base is the amount paid, which is the rental total including the
+        `floor((amount - mdr) * rate / 10000) + commission.flat_fee`, never more than the amount after MDR, where `mdr` is the
+        gateway's merchant discount rate for that payment method (see `/commission/rates`) and `rate` is the method's commission
+        or else `commission.rate_bps`, using the settings in force when the payment arrived. The base is the amount paid, which is the rental total including the
         driver fee and excluding late fees. With both settings at their default of 0 nothing is recorded.
         Entries are counted by the WIB date they were recorded; `to` is exclusive and the range is limited to 366 days.
-        `commission_amount` is what is owed (accruals minus reversals) and `operator_amount` what the partner keeps.
+        `commission_amount` is what is owed (accruals minus reversals) and `operator_amount` what the partner keeps (the payment minus `mdr_amount` and minus the commission).
       x-permission: commission.read
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
@@ -2270,22 +2302,45 @@ components:
           minProperties: 1
           additionalProperties: {oneOf: [{type: integer}, {type: string}]}
           example: {booking.max_rental_days: 14, booking.code_prefix: ACME}
+    CommissionRate:
+      type: object
+      required: [payment_type, label, mdr_bps, commission_bps]
+      properties:
+        payment_type: {type: string, example: qris}
+        label: {type: string, example: QRIS}
+        mdr_bps: {type: integer, minimum: 0, maximum: 10000, description: "Merchant discount rate charged by the gateway, in basis points"}
+        commission_bps: {type: integer, minimum: 0, maximum: 10000, nullable: true, description: "Platform commission in basis points; null follows the commission.rate_bps setting"}
+    CommissionRateListResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/CommissionRate'}}}}
+    ReplaceCommissionRatesRequest:
+      type: object
+      required: [rates]
+      properties:
+        rates:
+          type: array
+          items:
+            type: object
+            required: [payment_type, mdr_bps]
+            properties:
+              payment_type: {type: string}
+              mdr_bps: {type: integer, minimum: 0, maximum: 10000}
+              commission_bps: {type: integer, minimum: 0, maximum: 10000, nullable: true}
     CommissionSummary:
       type: object
-      required: [from, to, base_amount, commission_amount, operator_amount, accrued_commission, reversed_commission, entries]
+      required: [from, to, base_amount, commission_amount, mdr_amount, operator_amount, accrued_commission, reversed_commission, entries]
       properties:
         from: {$ref: '#/components/schemas/Date'}
         to: {$ref: '#/components/schemas/Date'}
         base_amount: {type: integer, format: int64, description: Payments received minus amounts refunded}
         commission_amount: {type: integer, format: int64, description: Accrued minus reversed commission}
-        operator_amount: {type: integer, format: int64, description: base_amount minus commission_amount}
+        mdr_amount: {type: integer, format: int64, description: Gateway fees (MDR) of the accrued payments}
+        operator_amount: {type: integer, format: int64, description: base_amount minus mdr_amount minus commission_amount}
         accrued_commission: {type: integer, format: int64}
         reversed_commission: {type: integer, format: int64}
         entries: {type: integer}
     CommissionSummaryResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CommissionSummary'}}}
     CommissionEntry:
       type: object
-      required: [id, booking_id, booking_code, kind, base_amount, commission_amount, operator_amount, rate_bps, flat_fee, created_at, statement]
+      required: [id, booking_id, booking_code, kind, base_amount, commission_amount, operator_amount, mdr_amount, rate_bps, flat_fee, created_at, statement]
       properties:
         id: {type: string, format: uuid}
         booking_id: {type: string, format: uuid}
@@ -2293,8 +2348,9 @@ components:
         kind: {type: string, enum: [accrual, reversal]}
         base_amount: {type: integer, format: int64}
         commission_amount: {type: integer, format: int64}
-        operator_amount: {type: integer, format: int64}
-        rate_bps: {type: integer, description: The commission.rate_bps setting when the payment arrived}
+        operator_amount: {type: integer, format: int64, description: base_amount minus mdr_amount minus commission_amount}
+        mdr_amount: {type: integer, format: int64, description: The gateway fee (MDR) of the payment; 0 on a reversal}
+        rate_bps: {type: integer, description: The commission rate applied (the method's rate or the commission.rate_bps setting) when the payment arrived}
         flat_fee: {type: integer, format: int64, description: The commission.flat_fee setting when the payment arrived}
         created_at: {type: string, format: date-time}
         statement: {type: string, nullable: true, description: "The number of the statement that bills this entry, or null while it is unbilled."}
