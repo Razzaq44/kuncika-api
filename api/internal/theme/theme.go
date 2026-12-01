@@ -36,6 +36,8 @@ var readablePairs = []pair{
 	{"the secondary text on the background", "muted", "bg", 4.5},
 	{"the text on the brand color", "on-brand", "brand", 4.5},
 	{"the brand color as text on a card", "brand-text", "surface", 4.5},
+	{"the brand color against the page", "brand", "bg", 3},
+	{"the brand color against a card", "brand", "surface", 3},
 	{"the text on the action color", "on-cta", "cta", 4.5},
 	{"the text on the dark band", "on-ink", "ink", 4.5},
 	{"the edge of the action button on a card", "cta-border", "surface", 3},
@@ -57,13 +59,15 @@ type Tokens struct {
 
 type Theme struct {
 	Base      Base      `json:"base"`
+	BaseDark  *Base     `json:"base_dark"`
 	Tokens    Tokens    `json:"tokens"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Input struct {
-	Base   Base   `json:"base"`
-	Tokens Tokens `json:"tokens"`
+	Base     Base   `json:"base"`
+	BaseDark *Base  `json:"base_dark"`
+	Tokens   Tokens `json:"tokens"`
 }
 
 type Service struct {
@@ -76,8 +80,8 @@ func NewService(db *pgxpool.Pool) *Service {
 
 func (s *Service) Get(ctx context.Context) (*Theme, error) {
 	var theme Theme
-	var base, tokens []byte
-	err := s.db.QueryRow(ctx, `SELECT base, tokens, updated_at FROM site_theme WHERE id`).Scan(&base, &tokens, &theme.UpdatedAt)
+	var base, baseDark, tokens []byte
+	err := s.db.QueryRow(ctx, `SELECT base, base_dark, tokens, updated_at FROM site_theme WHERE id`).Scan(&base, &baseDark, &tokens, &theme.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -86,6 +90,12 @@ func (s *Service) Get(ctx context.Context) (*Theme, error) {
 	}
 	if err := json.Unmarshal(base, &theme.Base); err != nil {
 		return nil, err
+	}
+	if baseDark != nil {
+		theme.BaseDark = &Base{}
+		if err := json.Unmarshal(baseDark, theme.BaseDark); err != nil {
+			return nil, err
+		}
 	}
 	if err := json.Unmarshal(tokens, &theme.Tokens); err != nil {
 		return nil, err
@@ -98,11 +108,15 @@ func (s *Service) Save(ctx context.Context, userID int64, input Input) (*Theme, 
 		return nil, err
 	}
 	base, _ := json.Marshal(input.Base)
+	var baseDark []byte
+	if input.BaseDark != nil {
+		baseDark, _ = json.Marshal(input.BaseDark)
+	}
 	tokens, _ := json.Marshal(input.Tokens)
 	if _, err := s.db.Exec(ctx,
-		`INSERT INTO site_theme (id, base, tokens, updated_by, updated_at) VALUES (true, $1, $2, $3, now())
-		 ON CONFLICT (id) DO UPDATE SET base = EXCLUDED.base, tokens = EXCLUDED.tokens, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-		base, tokens, userID); err != nil {
+		`INSERT INTO site_theme (id, base, base_dark, tokens, updated_by, updated_at) VALUES (true, $1, $2, $3, $4, now())
+		 ON CONFLICT (id) DO UPDATE SET base = EXCLUDED.base, base_dark = EXCLUDED.base_dark, tokens = EXCLUDED.tokens, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+		base, baseDark, tokens, userID); err != nil {
 		return nil, err
 	}
 	if err := s.audit(ctx, userID, "saved", base); err != nil {
@@ -120,9 +134,15 @@ func (s *Service) Reset(ctx context.Context, userID int64) error {
 
 func validate(input Input) error {
 	problems := gin.H{}
-	for name, color := range map[string]string{"text": input.Base.Text, "background": input.Base.Background, "primary": input.Base.Primary, "secondary": input.Base.Secondary, "accent": input.Base.Accent} {
-		if !hexColor.MatchString(color) {
-			problems["base."+name] = "must be a color like #1B2737"
+	bases := map[string]*Base{"base": &input.Base, "base_dark": input.BaseDark}
+	for key, base := range bases {
+		if base == nil {
+			continue
+		}
+		for name, color := range map[string]string{"text": base.Text, "background": base.Background, "primary": base.Primary, "secondary": base.Secondary, "accent": base.Accent} {
+			if !hexColor.MatchString(color) {
+				problems[key+"."+name] = "must be a color like #1B2737"
+			}
 		}
 	}
 	for mode, tokens := range map[string]map[string]string{"light": input.Tokens.Light, "dark": input.Tokens.Dark} {
