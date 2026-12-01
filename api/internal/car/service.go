@@ -20,6 +20,7 @@ type ListQuery struct {
 	PriceMin     *int64  `form:"price_min" binding:"omitempty,gt=0"`
 	From         string  `form:"from" binding:"omitempty,datetime=2006-01-02"`
 	To           string  `form:"to" binding:"omitempty,datetime=2006-01-02"`
+	FlashSale    bool    `form:"flash_sale"`
 	Sort         string  `form:"sort,default=newest" binding:"oneof=newest price_asc price_desc"`
 	Page         int     `form:"page,default=1" binding:"gte=1"`
 	PerPage      int     `form:"per_page,default=20" binding:"gte=1,lte=100"`
@@ -56,6 +57,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) ([]Summary, int, er
 		SeatsMin:     query.SeatsMin,
 		PriceMax:     query.PriceMax,
 		PriceMin:     query.PriceMin,
+		FlashSale:    query.FlashSale,
 		OrderBy:      orderByColumns[query.Sort],
 		Limit:        query.PerPage,
 		Offset:       (query.Page - 1) * query.PerPage,

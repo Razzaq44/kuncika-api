@@ -14,11 +14,14 @@ const (
 	TypeFixed   = "fixed"
 )
 
-const ActiveNow = `p.status = 'active' AND p.starts_at <= now() AND (p.ends_at IS NULL OR p.ends_at > now())
-	AND (p.max_redemptions IS NULL OR (
-	    SELECT count(*) FROM bookings rb
+const redeemedNow = `(SELECT count(*) FROM bookings rb
 	    WHERE (rb.promotion_id = p.id OR rb.voucher_id = p.id) AND rb.status NOT IN ('cancelled', 'expired')
-	      AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now())) < p.max_redemptions)`
+	      AND NOT (rb.status = 'held' AND rb.hold_expires_at <= now()))`
+
+const ActiveNow = `p.status = 'active' AND p.starts_at <= now() AND (p.ends_at IS NULL OR p.ends_at > now())
+	AND (p.max_redemptions IS NULL OR ` + redeemedNow + ` < p.max_redemptions)`
+
+const LeftNow = `(CASE WHEN p.max_redemptions IS NULL THEN NULL ELSE p.max_redemptions - ` + redeemedNow + ` END)`
 
 const AppliesToCar = `(p.scope = 'all'
 	OR (p.scope = 'selected' AND (c.category = ANY(p.categories)
@@ -31,6 +34,8 @@ type Brief struct {
 	DiscountValue int64      `json:"discount_value"`
 	EndsAt        *time.Time `json:"ends_at"`
 	MinDays       *int       `json:"min_days"`
+	FlashSale     bool       `json:"flash_sale"`
+	Left          *int       `json:"left"`
 }
 
 type Part struct {
@@ -86,7 +91,7 @@ func Choose(ctx context.Context, q querier, in ChooseInput) (*Chosen, error) {
 		lock = " FOR UPDATE OF p"
 	}
 	rows, err := q.Query(ctx,
-		`SELECT p.id, p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days, p.combinable
+		`SELECT p.id, p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days, p.combinable, p.flash_sale, `+LeftNow+`
 		 FROM promotions p JOIN cars c ON c.id = $1
 		 WHERE `+ActiveNow+`
 		   AND (p.min_days IS NULL OR p.min_days <= $2)
@@ -108,7 +113,7 @@ func Choose(ctx context.Context, q querier, in ChooseInput) (*Chosen, error) {
 	for rows.Next() {
 		var found candidate
 		if err := rows.Scan(&found.part.ID, &found.part.Brief.Name, &found.part.Brief.Code, &found.part.Brief.DiscountType,
-			&found.part.Brief.DiscountValue, &found.part.Brief.EndsAt, &found.part.Brief.MinDays, &found.combinable); err != nil {
+			&found.part.Brief.DiscountValue, &found.part.Brief.EndsAt, &found.part.Brief.MinDays, &found.combinable, &found.part.Brief.FlashSale, &found.part.Brief.Left); err != nil {
 			return nil, err
 		}
 		found.part.Discount = Discount(found.part.Brief.DiscountType, found.part.Brief.DiscountValue, in.Subtotal)

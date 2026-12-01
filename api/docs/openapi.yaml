@@ -50,6 +50,7 @@ paths:
         - {name: category, in: query, schema: {$ref: '#/components/schemas/CarCategory'}}
         - {name: transmission, in: query, schema: {$ref: '#/components/schemas/Transmission'}}
         - {name: seats_min, in: query, schema: {type: integer, minimum: 1}}
+        - {name: flash_sale, in: query, description: "true lists only the cars a flash sale applies to right now.", schema: {type: boolean}}
         - {name: price_max, in: query, description: "Compared with the daily price after the percentage promotions that apply.", schema: {type: integer, minimum: 1}}
         - {name: price_min, in: query, description: "Compared with the daily price after the percentage promotions that apply.", schema: {type: integer, minimum: 1}}
         - {name: from, in: query, description: "Must be sent together with `to`.", schema: {type: string, format: date}}
@@ -1640,7 +1641,7 @@ components:
             - $ref: '#/components/schemas/Promotion'
     Promotion:
       type: object
-      required: [name, code, discount_type, discount_value, ends_at, min_days]
+      required: [name, code, discount_type, discount_value, ends_at, min_days, flash_sale, left]
       properties:
         name: {type: string}
         code: {type: string, nullable: true, description: "Null for an automatic promotion."}
@@ -1648,6 +1649,8 @@ components:
         discount_value: {type: integer, format: int64, description: "A percentage from 1 to 100, or an amount in rupiah off the whole rental."}
         ends_at: {type: string, format: date-time, nullable: true}
         min_days: {type: integer, nullable: true}
+        flash_sale: {type: boolean, description: "True for a promotion with a limited time and quota; the storefront labels it."}
+        left: {type: integer, nullable: true, description: "How many more bookings can use it before its quota runs out; null without a quota."}
     Quote:
       type: object
       required: [days, daily_rate, driver_daily_fee, subtotal_amount, discount_amount, total_amount, promotion, voucher, voucher_applied, promotion_discount_amount, voucher_discount_amount]

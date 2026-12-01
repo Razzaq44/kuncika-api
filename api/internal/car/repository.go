@@ -55,6 +55,7 @@ type ListFilter struct {
 	From         *time.Time
 	To           *time.Time
 	Days         *int
+	FlashSale    bool
 	OrderBy      string
 	Limit        int
 	Offset       int
@@ -68,12 +69,18 @@ const summaryColumns = `c.id, c.public_id::text, c.slug, c.brand, c.model, c.yea
 	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee,
 	(SELECT p.url FROM car_photos p WHERE p.car_id = c.id ORDER BY p.position, p.id LIMIT 1),
 	(SELECT row_to_json(x) FROM (
-	    SELECT p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days
+	    SELECT p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days, p.flash_sale, ` + promotion.LeftNow + ` AS "left"
 	    FROM promotions p
 	    WHERE p.code IS NULL AND ` + promotion.ActiveNow + `
 	      AND ` + promotion.AppliesToCar + `
 	    ORDER BY CASE WHEN p.discount_type = 'percent' THEN c.daily_rate * p.discount_value / 100 ELSE p.discount_value END DESC, p.id
 	    LIMIT 1) x)`
+
+const flashOnly = `
+	AND EXISTS (
+	    SELECT 1 FROM promotions p
+	    WHERE p.code IS NULL AND p.flash_sale AND ` + promotion.ActiveNow + `
+	      AND ` + promotion.AppliesToCar + `)`
 
 const blockingBookings = `(b.status IN ('confirmed', 'picked_up')
 	OR (b.status = 'held' AND b.hold_expires_at > now()))`
@@ -107,7 +114,7 @@ func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, in
 	rows, err := r.db.Query(ctx,
 		`SELECT `+summaryColumns+`, count(*) OVER()
 		 FROM cars c
-		 WHERE `+listWhere+`
+		 WHERE `+listWhere+flashClause(filter)+`
 		 ORDER BY `+filter.OrderBy+`
 		 LIMIT $9 OFFSET $10`,
 		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
@@ -212,7 +219,7 @@ func (r *Repository) Unavailable(ctx context.Context, carID int64, from, to time
 func (r *Repository) countList(ctx context.Context, filter ListFilter) (int, error) {
 	var total int
 	err := r.db.QueryRow(ctx,
-		`SELECT count(*) FROM cars c WHERE `+listWhere,
+		`SELECT count(*) FROM cars c WHERE `+listWhere+flashClause(filter),
 		filter.Category, filter.Transmission, filter.SeatsMin, filter.PriceMax, filter.PriceMin,
 		filter.From, filter.To, filter.Days).Scan(&total)
 	return total, err
@@ -238,4 +245,11 @@ func (r *Repository) CategoryCounts(ctx context.Context, filter ListFilter) (map
 		counts[category] = count
 	}
 	return counts, rows.Err()
+}
+
+func flashClause(filter ListFilter) string {
+	if filter.FlashSale {
+		return flashOnly
+	}
+	return ""
 }
