@@ -125,7 +125,7 @@ Configuration lives in `api/.env.example`. Notable settings:
 | `MIDTRANS_SERVER_KEY`, `MIDTRANS_SIGNATURE_KEY` | Snap calls and webhook verification. Midtrans documents a separate signature secret since October 2026; it equals the server key for older merchants. Check both in the dashboard. |
 | `MIDTRANS_BASE_URL`, `MIDTRANS_API_URL` | Snap and Core API hosts. They default to the sandbox (`app.sandbox.midtrans.com`, `api.sandbox.midtrans.com`); set the production hosts to go live. |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_BUCKET` | Photo uploads. Without them uploads answer 503 and registering a photo URL still works. |
-| `SUPABASE_PRIVATE_BUCKET` | The private bucket (default `driver-documents`, created as not public) for the photos of a driver's license and KTP; they have no public URL and are read only through `GET /admin/drivers/{id}/documents/{kind}`. Without it those endpoints answer 503. |
+| `SUPABASE_PRIVATE_BUCKET` | The private bucket (default `driver-documents`, created as not public) for the photos of a driver's license and KTP and for the photo of the pickup note the renter signed; they have no public URL and are read only through `GET /admin/drivers/{id}/documents/{kind}` and `GET /admin/bookings/{id}/pickup-note`. Without it those endpoints answer 503, and a pickup cannot be recorded because it needs the signed note (`PUT /admin/bookings/{id}/pickup-note`) first. |
 | `CORS_ALLOWED_ORIGINS` | Exact browser origins allowed to call the API. Empty allows none. |
 | `TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` is trusted for rate limiting. Empty trusts none. |
 | `JWT_SECRET` | At least 32 characters; the placeholder from `.env.example` is rejected. |

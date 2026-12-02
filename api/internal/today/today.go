@@ -10,7 +10,10 @@ import (
 	"go-rent/api/internal/platform"
 )
 
-const queueLimit = 20
+const (
+	defaultQueueLimit = 20
+	maxQueueLimit     = 100
+)
 
 const jakartaToday = `(now() AT TIME ZONE 'Asia/Jakarta')::date`
 
@@ -40,6 +43,7 @@ type Queues struct {
 	Returns      []Job  `json:"returns"`
 	ReturnsTotal int    `json:"returns_total"`
 	ReturnsLate  int    `json:"returns_late"`
+	PickupsLate  int    `json:"pickups_late"`
 }
 
 type Service struct {
@@ -64,33 +68,42 @@ func (s *Service) Fleet(ctx context.Context) (Fleet, error) {
 	return fleet, err
 }
 
-func (s *Service) Queues(ctx context.Context) (Queues, error) {
+func (s *Service) Queues(ctx context.Context, limit int, scope string) (Queues, error) {
 	queues := Queues{Pickups: []Job{}, Returns: []Job{}}
 	if err := s.db.QueryRow(ctx, `SELECT `+jakartaToday+`::text`).Scan(&queues.Date); err != nil {
 		return Queues{}, err
 	}
 	var err error
-	if queues.Pickups, queues.PickupsTotal, err = s.jobs(ctx, "confirmed", "lower(b.period)"); err != nil {
+	if queues.Pickups, queues.PickupsTotal, err = s.jobs(ctx, "confirmed", "lower(b.period)", limit, scope); err != nil {
 		return Queues{}, err
 	}
-	if queues.Returns, queues.ReturnsTotal, err = s.jobs(ctx, "picked_up", "upper(b.period)"); err != nil {
+	if queues.Returns, queues.ReturnsTotal, err = s.jobs(ctx, "picked_up", "upper(b.period)", limit, scope); err != nil {
 		return Queues{}, err
 	}
 	err = s.db.QueryRow(ctx,
-		`SELECT count(*)::int FROM bookings b WHERE b.status = 'picked_up' AND upper(b.period) < `+jakartaToday).Scan(&queues.ReturnsLate)
+		`SELECT count(*) FILTER (WHERE b.status = 'picked_up' AND upper(b.period) < `+jakartaToday+`)::int,
+		        count(*) FILTER (WHERE b.status = 'confirmed' AND lower(b.period) < `+jakartaToday+`)::int
+		 FROM bookings b`).Scan(&queues.ReturnsLate, &queues.PickupsLate)
 	return queues, err
 }
 
-func (s *Service) jobs(ctx context.Context, status, dueDate string) ([]Job, int, error) {
+func (s *Service) jobs(ctx context.Context, status, dueDate string, limit int, scope string) ([]Job, int, error) {
+	due := dueDate + ` <= ` + jakartaToday
+	switch scope {
+	case "today":
+		due = dueDate + ` = ` + jakartaToday
+	case "late":
+		due = dueDate + ` < ` + jakartaToday
+	}
 	rows, err := s.db.Query(ctx,
 		`SELECT b.public_id::text, b.code, c.brand || ' ' || c.model, u.full_name, b.rental_type,
 		        lower(b.period)::text, upper(b.period)::text, GREATEST(`+jakartaToday+` - `+dueDate+`, 0)::int, count(*) OVER()
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
 		 JOIN users u ON u.id = b.user_id
-		 WHERE b.status = $1 AND `+dueDate+` <= `+jakartaToday+`
+		 WHERE b.status = $1 AND `+due+`
 		 ORDER BY `+dueDate+`, b.id
-		 LIMIT $2`, status, queueLimit)
+		 LIMIT $2`, status, limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -131,7 +144,15 @@ func (h *Handler) fleet(c *gin.Context) {
 }
 
 func (h *Handler) queues(c *gin.Context) {
-	queues, err := h.service.Queues(c.Request.Context())
+	var query struct {
+		Limit int    `form:"limit,default=20" binding:"gte=1,lte=100"`
+		Scope string `form:"scope,default=all" binding:"oneof=all today late"`
+	}
+	if err := c.ShouldBindQuery(&query); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	queues, err := h.service.Queues(c.Request.Context(), query.Limit, query.Scope)
 	if err != nil {
 		platform.Fail(c, err)
 		return

@@ -139,6 +139,7 @@ func TestAdminBookingDetail(t *testing.T) {
 		paid := call(t, "POST", payPath(id), customer, nil)
 		expectStatus(t, paid, 200)
 		expectStatus(t, notify(t, notificationFor(paid.str("data", "order_id"), "200", "1000000.00", "settlement", "accept", "gopay")), 200)
+		attachPickupNote(t, id)
 		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, map[string]any{"notes": "Small scratch"})), 200)
 
 		r := call(t, "GET", adminBookingPath(id, ""), admin, nil)
@@ -189,6 +190,7 @@ func TestAdminPickupReturnComplete(t *testing.T) {
 		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", id), "confirmed", "the status is unchanged")
 	})
 	t.Run("a successful pickup records a handover and an event", func(t *testing.T) {
+		attachPickupNote(t, id)
 		r := call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, map[string]any{"notes": "  Scratch  "}))
 		expectStatus(t, r, 200)
 		eq(t, r.str("data", "status"), "picked_up", "status")
@@ -569,6 +571,7 @@ func TestConcurrentAdminOperations(t *testing.T) {
 
 	t.Run("parallel pickups succeed only once", func(t *testing.T) {
 		id := confirmedBooking(t, customer, cars[0], 5, 8, 1000000)
+		attachPickupNote(t, id)
 		results := parallel(6, func(int) response {
 			return call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(100, 50, nil))
 		})
@@ -578,6 +581,7 @@ func TestConcurrentAdminOperations(t *testing.T) {
 	})
 	t.Run("parallel returns succeed only once", func(t *testing.T) {
 		id := confirmedBooking(t, customer, cars[1], 5, 8, 1000000)
+		attachPickupNote(t, id)
 		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(100, 50, nil)), 200)
 		results := parallel(6, func(int) response {
 			return call(t, "POST", adminBookingPath(id, "return"), admin, handoverBody(200, 50, map[string]any{"late_days": 1}))
@@ -636,4 +640,9 @@ func TestConcurrentAdminOperations(t *testing.T) {
 		eq(t, countOutcome(results, 409, "driver_unavailable"), 1, "the others are rejected")
 		assertNoOverlappingActiveBookings(t)
 	})
+}
+
+func attachPickupNote(t *testing.T, id int64) {
+	t.Helper()
+	mustExec(t, "UPDATE bookings SET pickup_note_path = 'pickup-notes/test.jpg' WHERE id = $1", id)
 }

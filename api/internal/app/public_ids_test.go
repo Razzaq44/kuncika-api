@@ -78,6 +78,8 @@ func TestNoSequentialIDsAreEverExposed(t *testing.T) {
 	bookingPath := "/bookings/" + booked.str("data", "id")
 	adminBooking := "/admin/bookings/" + booked.str("data", "id")
 
+	attachPickupNote(t, booked.dbID("bookings"))
+
 	responses := map[string]response{
 		"booking created":     booked,
 		"booking list":        call(t, "GET", "/bookings", customer, nil),

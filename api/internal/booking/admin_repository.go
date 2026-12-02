@@ -14,6 +14,7 @@ import (
 var (
 	ErrBadOdometer    = errors.New("odometer lower than at pickup")
 	ErrRefundTooLarge = errors.New("refund exceeds the paid amount")
+	ErrNoPickupNote   = errors.New("no signed note for the pickup")
 )
 
 type CustomerBrief struct {
@@ -72,6 +73,7 @@ type AdminDetail struct {
 	CancelledBy  *string        `json:"cancelled_by"`
 	CancelledAt  *time.Time     `json:"cancelled_at"`
 	NeedsReview  bool           `json:"needs_review"`
+	PickupNote   bool           `json:"pickup_note"`
 	Car          CarBrief       `json:"car"`
 	Customer     CustomerBrief  `json:"customer"`
 	Driver       *DriverFull    `json:"driver"`
@@ -184,11 +186,11 @@ func (r *Repository) AdminFind(ctx context.Context, publicID string) (AdminDetai
 	var driver DriverFull
 	var driverID, driverName, driverPhone *string
 	dests := append(row.dests(), &detail.LateFee, &detail.CancelReason, &detail.CancelledBy, &detail.CancelledAt,
-		&detail.NeedsReview, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &detail.Car.ThumbnailURL,
+		&detail.NeedsReview, &detail.PickupNote, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &detail.Car.ThumbnailURL,
 		&detail.Customer.ID, &detail.Customer.FullName, &detail.Customer.Email, &detail.Customer.Phone,
 		&driverID, &driverName, &driverPhone)
 	err := r.db.QueryRow(ctx,
-		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`,
+		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`, b.pickup_note_path IS NOT NULL,
 		        c.slug, c.brand, c.model, `+carThumbnail+`, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
@@ -233,6 +235,13 @@ func (r *Repository) Pickup(ctx context.Context, publicID string, adminID int64,
 	id := locked.id
 	if locked.status != "confirmed" {
 		return Booking{}, ErrInvalidState
+	}
+	var notePath *string
+	if err := tx.QueryRow(ctx, `SELECT pickup_note_path FROM bookings WHERE id = $1`, id).Scan(&notePath); err != nil {
+		return Booking{}, err
+	}
+	if notePath == nil {
+		return Booking{}, ErrNoPickupNote
 	}
 	if err := insertHandover(ctx, tx, id, "pickup", adminID, params); err != nil {
 		return Booking{}, err
@@ -602,4 +611,37 @@ func driverLabel(ctx context.Context, tx pgx.Tx, driverID *int64) string {
 		return "-"
 	}
 	return publicID
+}
+
+func (r *Repository) SetPickupNote(ctx context.Context, publicID, path string) (*string, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	locked, err := lockBooking(ctx, tx, publicID)
+	if err != nil {
+		return nil, err
+	}
+	if locked.status != "confirmed" {
+		return nil, ErrInvalidState
+	}
+	var previous *string
+	if err := tx.QueryRow(ctx, `SELECT pickup_note_path FROM bookings WHERE id = $1`, locked.id).Scan(&previous); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET pickup_note_path = $2 WHERE id = $1`, locked.id, path); err != nil {
+		return nil, err
+	}
+	return previous, tx.Commit(ctx)
+}
+
+func (r *Repository) PickupNotePath(ctx context.Context, publicID string) (*string, error) {
+	var path *string
+	err := r.db.QueryRow(ctx, `SELECT pickup_note_path FROM bookings WHERE public_id = $1`, publicID).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return path, err
 }

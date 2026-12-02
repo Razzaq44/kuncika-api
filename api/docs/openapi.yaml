@@ -760,6 +760,9 @@ paths:
     post:
       tags: [Admin bookings]
       summary: Hand the car over (confirmed to picked_up)
+      description: |
+        The photo of the note signed by the renter must be uploaded first with `PUT /admin/bookings/{id}/pickup-note`;
+        without it the answer is `400` with the field `signed_note`.
       x-permission: booking.pickup
       security: [{bearerAuth: []}]
       parameters: [{$ref: '#/components/parameters/Id'}]
@@ -772,6 +775,45 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /admin/bookings/{id}/pickup-note:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      tags: [Admin bookings]
+      summary: The photo of the pickup note signed by the renter
+      description: |
+        The photo is private: it has no public URL and is streamed through this endpoint with `Cache-Control: private, no-store`.
+        `404 document_missing` when none was uploaded, `503 storage_unavailable` when document storage is not configured.
+      x-permission: booking.read
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The image, content: {image/jpeg: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Admin bookings]
+      summary: Upload or replace the photo of the pickup note signed by the renter
+      description: |
+        `multipart/form-data` with the field `file`: a JPEG, PNG or WebP of at most 5 MB (the type is detected from the content).
+        Only while the booking is confirmed (`409 invalid_state` after the pickup). It is stored in the private bucket
+        (`SUPABASE_PRIVATE_BUCKET`), and the previous file is deleted.
+      x-permission: booking.pickup
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [file], properties: {file: {type: string, format: binary}}}
+      responses:
+        '200': {description: The booking with the note attached, content: {application/json: {schema: {$ref: '#/components/schemas/AdminBookingDetailResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '502': {description: The file storage did not accept the upload}
+        '503': {description: Document storage is not configured}
   /admin/bookings/{id}/return:
     post:
       tags: [Admin bookings]
@@ -937,10 +979,14 @@ paths:
     get:
       tags: [Today]
       summary: The pickups and returns that need work today
-      description: Confirmed bookings whose start date is today or earlier (the late ones first) and picked-up bookings whose end date is today or earlier (the most overdue first), at most 20 of each, with the total of each.
+      description: Confirmed bookings whose start date is today or earlier (the late ones first) and picked-up bookings whose end date is today or earlier (the most overdue first), at most `limit` of each (20 unless asked, up to 100), with the total of each.
       x-permission: booking.read
       security: [{bearerAuth: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: scope, in: query, description: '`today` keeps the jobs due today, `late` the overdue ones (the totals follow), `all` both. `pickups_late` and `returns_late` always count every overdue job.', schema: {type: string, enum: [all, today, late], default: all}}
       responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
         '200': {description: The two queues, content: {application/json: {schema: {$ref: '#/components/schemas/TodayQueuesResponse'}}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1874,7 +1920,7 @@ components:
         days_late: {type: integer, minimum: 0}
     TodayQueues:
       type: object
-      required: [date, pickups, pickups_total, returns, returns_total, returns_late]
+      required: [date, pickups, pickups_total, returns, returns_total, returns_late, pickups_late]
       properties:
         date: {type: string, format: date}
         pickups: {type: array, items: {$ref: '#/components/schemas/TodayJob'}}
@@ -1882,6 +1928,7 @@ components:
         returns: {type: array, items: {$ref: '#/components/schemas/TodayJob'}}
         returns_total: {type: integer}
         returns_late: {type: integer}
+        pickups_late: {type: integer, description: Confirmed bookings whose start date has already passed}
     TodayQueuesResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TodayQueues'}}}
     CarDeleteRequest:
       type: object
@@ -2329,13 +2376,14 @@ components:
       allOf:
         - $ref: '#/components/schemas/Booking'
         - type: object
-          required: [late_fee, cancel_reason, cancelled_by, cancelled_at, needs_review, car, customer, driver, payments, handovers, events]
+          required: [late_fee, cancel_reason, cancelled_by, cancelled_at, needs_review, pickup_note, car, customer, driver, payments, handovers, events]
           properties:
             late_fee: {type: integer, format: int64}
             cancel_reason: {type: string, nullable: true}
             cancelled_by: {type: string, format: uuid, nullable: true}
             cancelled_at: {type: string, format: date-time, nullable: true}
             needs_review: {type: boolean}
+            pickup_note: {type: boolean, description: Whether the photo of the signed pickup note has been uploaded}
             car: {$ref: '#/components/schemas/CarBrief'}
             customer: {$ref: '#/components/schemas/CustomerBrief'}
             driver: {allOf: [{$ref: '#/components/schemas/AdminDriver'}], nullable: true}

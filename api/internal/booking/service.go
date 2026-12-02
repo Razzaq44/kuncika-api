@@ -56,6 +56,7 @@ type Service struct {
 	canceller PaymentCanceller
 	notifier  Notifier
 	rules     RuleSource
+	private   PrivateStorage
 }
 
 var validIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)

@@ -2,7 +2,12 @@ package booking
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -141,6 +146,8 @@ func mapAdminError(err error) error {
 	switch {
 	case errors.Is(err, ErrBadOdometer):
 		return platform.InvalidRequest(gin.H{"odometer_km": "must not be lower than the odometer at pickup"})
+	case errors.Is(err, ErrNoPickupNote):
+		return platform.InvalidRequest(gin.H{"signed_note": "upload the photo of the note signed by the renter first"})
 	case errors.Is(err, ErrRefundTooLarge):
 		return platform.InvalidRequest(gin.H{"refund_amount": "exceeds the amount paid"})
 	}
@@ -156,4 +163,94 @@ func blankToNil(text *string) *string {
 		return nil
 	}
 	return &trimmed
+}
+
+const (
+	MaxPickupNoteBytes = 5 << 20
+	pickupNoteTimeout  = 20 * time.Second
+)
+
+var (
+	pickupNoteContent = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+	errNoteStorageUnavailable = platform.NewError(http.StatusServiceUnavailable, "storage_unavailable", "File storage is not configured")
+	errNoteStorageFailed      = platform.NewError(http.StatusBadGateway, "storage_error", "The file storage did not accept the upload")
+	errNoteTooLarge           = platform.NewError(http.StatusRequestEntityTooLarge, "file_too_large", "The image must be 5 MB or smaller")
+	errNoNote                 = platform.NewError(http.StatusNotFound, "document_missing", "No file has been uploaded yet")
+)
+
+type PrivateStorage interface {
+	Upload(ctx context.Context, objectPath, contentType string, data []byte) (string, error)
+	Download(ctx context.Context, objectPath string) ([]byte, string, error)
+	Delete(ctx context.Context, objectPath string) error
+}
+
+func (s *Service) WithPrivateStorage(private PrivateStorage) *Service {
+	s.private = private
+	return s
+}
+
+func (s *Service) UploadPickupNote(ctx context.Context, publicID string, data []byte) error {
+	if s.private == nil {
+		return errNoteStorageUnavailable
+	}
+	if len(data) == 0 {
+		return platform.InvalidRequest(gin.H{"file": "required"})
+	}
+	if len(data) > MaxPickupNoteBytes {
+		return errNoteTooLarge
+	}
+	contentType := http.DetectContentType(data)
+	extension, allowed := pickupNoteContent[contentType]
+	if !allowed {
+		return platform.InvalidRequest(gin.H{"file": "must be a JPEG, PNG or WebP image"})
+	}
+	suffix := make([]byte, 12)
+	if _, err := rand.Read(suffix); err != nil {
+		return err
+	}
+	objectPath := fmt.Sprintf("pickup-notes/%s/%s.%s", publicID, hex.EncodeToString(suffix), extension)
+	if _, err := s.repo.PickupNotePath(ctx, publicID); err != nil {
+		return mapAdminError(err)
+	}
+	if _, err := s.private.Upload(ctx, objectPath, contentType, data); err != nil {
+		log.Printf("upload pickup note for booking %s: %v", publicID, err)
+		return errNoteStorageFailed
+	}
+	previous, err := s.repo.SetPickupNote(ctx, publicID, objectPath)
+	if err != nil {
+		s.removeNote(ctx, objectPath)
+		return mapAdminError(err)
+	}
+	if previous != nil {
+		s.removeNote(ctx, *previous)
+	}
+	return nil
+}
+
+func (s *Service) PickupNote(ctx context.Context, publicID string) ([]byte, string, error) {
+	path, err := s.repo.PickupNotePath(ctx, publicID)
+	if err != nil {
+		return nil, "", mapAdminError(err)
+	}
+	if path == nil {
+		return nil, "", errNoNote
+	}
+	if s.private == nil {
+		return nil, "", errNoteStorageUnavailable
+	}
+	data, contentType, err := s.private.Download(ctx, *path)
+	if err != nil {
+		log.Printf("download pickup note for booking %s: %v", publicID, err)
+		return nil, "", errNoteStorageFailed
+	}
+	return data, contentType, nil
+}
+
+func (s *Service) removeNote(ctx context.Context, objectPath string) {
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), pickupNoteTimeout)
+	defer cancel()
+	if err := s.private.Delete(detached, objectPath); err != nil {
+		log.Printf("delete stored object %s: %v", objectPath, err)
+	}
 }

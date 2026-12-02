@@ -29,8 +29,26 @@ func TestTodayQueuesAndFleet(t *testing.T) {
 	eq(t, queues.num("data", "pickups", 1, "days_late"), 0, "due today")
 	eq(t, queues.num("data", "returns_total"), 2, "returns due")
 	eq(t, queues.num("data", "returns_late"), 1, "only the overdue one counts as late")
+	eq(t, queues.num("data", "pickups_late"), 1, "only the pickup that should have happened yesterday counts as late")
 	eq(t, queues.num("data", "returns", 0, "days_late"), 2, "overdue by two days")
 	eq(t, queues.str("data", "returns", 0, "customer"), "Test budi@example.com", "who has the car")
+
+	capped := call(t, "GET", "/admin/today/queues?limit=1", admin, nil)
+	expectStatus(t, capped, 200)
+	eq(t, capped.length("data", "pickups"), 1, "the list is cut to the limit")
+	eq(t, capped.num("data", "pickups_total"), 2, "the total still counts every one")
+	only := call(t, "GET", "/admin/today/queues?scope=today", admin, nil)
+	eq(t, only.num("data", "pickups_total"), 1, "only the pickup due today")
+	eq(t, only.num("data", "returns_total"), 1, "only the return due today")
+	eq(t, only.num("data", "pickups_late"), 1, "the late count still covers every overdue job")
+	overdue := call(t, "GET", "/admin/today/queues?scope=late", admin, nil)
+	eq(t, overdue.num("data", "pickups_total"), 1, "only the late pickup")
+	eq(t, overdue.num("data", "returns_total"), 1, "only the late return")
+	eq(t, overdue.num("data", "returns", 0, "days_late"), 2, "overdue by two days")
+	for _, bad := range []string{"0", "101", "abc"} {
+		expectError(t, call(t, "GET", "/admin/today/queues?limit="+bad, admin, nil), 400, "invalid_request")
+	}
+	expectError(t, call(t, "GET", "/admin/today/queues?scope=soon", admin, nil), 400, "invalid_request")
 
 	fleet := call(t, "GET", "/admin/today/fleet", admin, nil)
 	expectStatus(t, fleet, 200)

@@ -1,7 +1,10 @@
 package booking
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,6 +16,8 @@ func (h *Handler) RegisterAdminRoutes(authed *gin.RouterGroup) {
 	admin.GET("", platform.Require("booking.read"), h.adminList)
 	admin.GET("/:id", platform.Require("booking.read"), h.adminDetail)
 	admin.POST("/:id/pickup", platform.Require("booking.pickup"), h.pickup)
+	admin.PUT("/:id/pickup-note", platform.Require("booking.pickup"), h.putPickupNote)
+	admin.GET("/:id/pickup-note", platform.Require("booking.read"), h.getPickupNote)
 	admin.POST("/:id/return", platform.Require("booking.return"), h.returnCar)
 	admin.POST("/:id/complete", platform.Require("booking.complete"), h.complete)
 	admin.POST("/:id/cancel", platform.Require("booking.cancel"), h.adminCancel)
@@ -136,4 +141,52 @@ func respondAdmin(c *gin.Context, status int, data any, err error) {
 		return
 	}
 	platform.OK(c, status, data)
+}
+
+func (h *Handler) putPickupNote(c *gin.Context) {
+	id, ok := bookingID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxPickupNoteBytes+(1<<20))
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge), strings.Contains(err.Error(), "request body too large"):
+			platform.Fail(c, errNoteTooLarge)
+		case errors.Is(err, http.ErrMissingFile):
+			platform.Fail(c, platform.InvalidRequest(gin.H{"file": "required"}))
+		default:
+			platform.Fail(c, platform.InvalidRequest(gin.H{"body": "invalid multipart form"}))
+		}
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, MaxPickupNoteBytes+1))
+	if err != nil {
+		platform.Fail(c, platform.InvalidRequest(gin.H{"file": "could not be read"}))
+		return
+	}
+	if err := h.service.UploadPickupNote(c.Request.Context(), id, data); err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	detail, err := h.service.AdminDetail(c.Request.Context(), id)
+	respondAdmin(c, http.StatusOK, detail, err)
+}
+
+func (h *Handler) getPickupNote(c *gin.Context) {
+	id, ok := bookingID(c)
+	if !ok {
+		return
+	}
+	data, contentType, err := h.service.PickupNote(c.Request.Context(), id)
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, contentType, data)
 }
