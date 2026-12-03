@@ -51,3 +51,19 @@ func TestTheCarListCanBeLimitedToTheCarsOnAFlashSale(t *testing.T) {
 	mustExec(t, "UPDATE promotions SET status = 'inactive' WHERE flash_sale")
 	eq(t, call(t, "GET", "/cars?flash_sale=true", "", nil).length("data"), 0, "an inactive flash sale lists nothing")
 }
+
+func TestTheCarListCanBeLimitedToTheCarsOnAnyPromotion(t *testing.T) {
+	reset(t)
+	newCar(t, "avanza", 300000, 0)
+	other := newCar(t, "brio", 250000, 0)
+	newPromotion(t, promoSpec{name: "Brio week", value: 10, carID: &other})
+
+	promoted := call(t, "GET", "/cars?on_promo=true", "", nil)
+	expectStatus(t, promoted, 200)
+	eq(t, promoted.length("data"), 1, "only the car a promotion applies to")
+	eq(t, promoted.str("data", 0, "slug"), "brio", "the promoted car")
+	eq(t, promoted.num("meta", "total"), 1, "the total counts the same cars")
+
+	mustExec(t, "UPDATE promotions SET status = 'inactive'")
+	eq(t, call(t, "GET", "/cars?on_promo=true", "", nil).length("data"), 0, "an inactive promotion lists nothing")
+}

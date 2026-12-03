@@ -56,6 +56,7 @@ type ListFilter struct {
 	To           *time.Time
 	Days         *int
 	FlashSale    bool
+	OnPromo      bool
 	OrderBy      string
 	Limit        int
 	Offset       int
@@ -80,6 +81,12 @@ const flashOnly = `
 	AND EXISTS (
 	    SELECT 1 FROM promotions p
 	    WHERE p.code IS NULL AND p.flash_sale AND ` + promotion.ActiveNow + `
+	      AND ` + promotion.AppliesToCar + `)`
+
+const onPromoOnly = `
+	AND EXISTS (
+	    SELECT 1 FROM promotions p
+	    WHERE p.code IS NULL AND ` + promotion.ActiveNow + `
 	      AND ` + promotion.AppliesToCar + `)`
 
 const blockingBookings = `(b.status IN ('confirmed', 'picked_up')
@@ -250,6 +257,9 @@ func (r *Repository) CategoryCounts(ctx context.Context, filter ListFilter) (map
 func flashClause(filter ListFilter) string {
 	if filter.FlashSale {
 		return flashOnly
+	}
+	if filter.OnPromo {
+		return onPromoOnly
 	}
 	return ""
 }

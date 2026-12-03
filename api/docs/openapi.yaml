@@ -51,6 +51,7 @@ paths:
         - {name: transmission, in: query, schema: {$ref: '#/components/schemas/Transmission'}}
         - {name: seats_min, in: query, schema: {type: integer, minimum: 1}}
         - {name: flash_sale, in: query, description: "true lists only the cars a flash sale applies to right now.", schema: {type: boolean}}
+        - {name: on_promo, in: query, description: "true lists only the cars any running promotion (without a code) applies to, flash sales included.", schema: {type: boolean}}
         - {name: price_max, in: query, description: "Compared with the daily price after the percentage promotions that apply.", schema: {type: integer, minimum: 1}}
         - {name: price_min, in: query, description: "Compared with the daily price after the percentage promotions that apply.", schema: {type: integer, minimum: 1}}
         - {name: from, in: query, description: "Must be sent together with `to`.", schema: {type: string, format: date}}
