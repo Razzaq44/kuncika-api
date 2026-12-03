@@ -23,6 +23,8 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup) {
 	reports.GET("/top-cars", platform.Require("report.revenue.read"), h.topCars)
 	reports.GET("/rental-type", platform.Require("report.revenue.read"), h.rentalType)
 	reports.GET("/utilization", platform.Require("report.fleet.read"), h.utilization)
+	reports.GET("/sales-details", platform.Require("report.revenue.read"), h.salesDetails)
+	reports.GET("/operations", platform.Require("report.fleet.read"), h.operations)
 }
 
 func (h *Handler) summary(c *gin.Context) {
@@ -84,4 +86,22 @@ func respond(c *gin.Context, data any, err error) {
 		return
 	}
 	platform.OK(c, http.StatusOK, data)
+}
+
+func (h *Handler) salesDetails(c *gin.Context) {
+	var query RangeQuery
+	if !bindQuery(c, &query) {
+		return
+	}
+	result, err := h.service.SalesDetails(c.Request.Context(), query)
+	respond(c, result, err)
+}
+
+func (h *Handler) operations(c *gin.Context) {
+	var query RangeQuery
+	if !bindQuery(c, &query) {
+		return
+	}
+	result, err := h.service.Operations(c.Request.Context(), query)
+	respond(c, result, err)
 }

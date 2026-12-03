@@ -288,3 +288,180 @@ func utilizationBefore(a, b CarUtilization) bool {
 	}
 	return a.Slug < b.Slug
 }
+
+type PromotionReportRow struct {
+	Name           string  `json:"name"`
+	Code           *string `json:"code"`
+	Bookings       int     `json:"bookings"`
+	DiscountAmount int64   `json:"discount_amount"`
+}
+
+type SalesDetails struct {
+	PreviousRevenue       int64                `json:"previous_revenue"`
+	PreviousBookings      int                  `json:"previous_bookings"`
+	SubtotalAmount        int64                `json:"subtotal_amount"`
+	DiscountAmount        int64                `json:"discount_amount"`
+	VoucherDiscountAmount int64                `json:"voucher_discount_amount"`
+	RefundAmount          int64                `json:"refund_amount"`
+	Promotions            []PromotionReportRow `json:"promotions"`
+}
+
+type DriverReportRow struct {
+	DriverID string `json:"driver_id"`
+	FullName string `json:"full_name"`
+	Phone    string `json:"phone"`
+	Trips    int    `json:"trips"`
+	Days     int    `json:"days"`
+	Revenue  int64  `json:"revenue"`
+}
+
+type DepositReportItem struct {
+	BookingID       string  `json:"booking_id"`
+	BookingCode     string  `json:"booking_code"`
+	Customer        string  `json:"customer"`
+	CollectedAmount int64   `json:"collected_amount"`
+	ReturnedAmount  *int64  `json:"returned_amount"`
+	KeptAmount      int64   `json:"kept_amount"`
+	DepositNote     *string `json:"deposit_note"`
+}
+
+type DepositReportSummary struct {
+	CollectedCount  int                 `json:"collected_count"`
+	CollectedAmount int64               `json:"collected_amount"`
+	ReturnedCount   int                 `json:"returned_count"`
+	ReturnedAmount  int64               `json:"returned_amount"`
+	KeptAmount      int64               `json:"kept_amount"`
+	Items           []DepositReportItem `json:"items"`
+}
+
+type OperationsReport struct {
+	Drivers  []DriverReportRow    `json:"drivers"`
+	Deposits DepositReportSummary `json:"deposits"`
+}
+
+func (r *Repository) SalesDetails(ctx context.Context, from, to time.Time) (SalesDetails, error) {
+	span := to.Sub(from)
+	prevFrom := from.Add(-span)
+	prevTo := from
+
+	out := SalesDetails{Promotions: []PromotionReportRow{}}
+	if err := r.db.QueryRow(ctx,
+		`SELECT COALESCE(sum(b.total_amount + b.late_fee), 0)::bigint, count(*)::int
+		 FROM bookings b WHERE `+countedBookings, prevFrom, prevTo).
+		Scan(&out.PreviousRevenue, &out.PreviousBookings); err != nil {
+		return SalesDetails{}, err
+	}
+
+	if err := r.db.QueryRow(ctx,
+		`SELECT COALESCE(sum(b.subtotal_amount), 0)::bigint,
+		        COALESCE(sum(b.discount_amount), 0)::bigint,
+		        COALESCE(sum(b.voucher_discount), 0)::bigint
+		 FROM bookings b WHERE `+countedBookings, from, to).
+		Scan(&out.SubtotalAmount, &out.DiscountAmount, &out.VoucherDiscountAmount); err != nil {
+		return SalesDetails{}, err
+	}
+
+	if err := r.db.QueryRow(ctx,
+		`SELECT COALESCE(sum(p.refund_amount), 0)::bigint
+		 FROM payments p
+		 JOIN bookings b ON b.id = p.booking_id
+		 WHERE lower(b.period) >= $1::date AND lower(b.period) < $2::date AND p.refund_amount > 0`,
+		from, to).Scan(&out.RefundAmount); err != nil {
+		return SalesDetails{}, err
+	}
+
+	rows, err := r.db.Query(ctx,
+		`WITH uses AS (
+		     SELECT b.promotion_id AS id, (b.discount_amount - b.voucher_discount) AS amount
+		     FROM bookings b WHERE `+countedBookings+` AND b.promotion_id IS NOT NULL
+		     UNION ALL
+		     SELECT b.voucher_id AS id, b.voucher_discount AS amount
+		     FROM bookings b WHERE `+countedBookings+` AND b.voucher_id IS NOT NULL
+		 )
+		 SELECT pr.name, pr.code, count(*)::int, COALESCE(sum(u.amount), 0)::bigint
+		 FROM uses u
+		 JOIN promotions pr ON pr.id = u.id
+		 GROUP BY pr.id, pr.name, pr.code
+		 ORDER BY count(*) DESC, sum(u.amount) DESC
+		 LIMIT 20`, from, to)
+	if err != nil {
+		return SalesDetails{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row PromotionReportRow
+		if err := rows.Scan(&row.Name, &row.Code, &row.Bookings, &row.DiscountAmount); err != nil {
+			return SalesDetails{}, err
+		}
+		out.Promotions = append(out.Promotions, row)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) Operations(ctx context.Context, from, to time.Time) (OperationsReport, error) {
+	out := OperationsReport{
+		Drivers:  []DriverReportRow{},
+		Deposits: DepositReportSummary{Items: []DepositReportItem{}},
+	}
+
+	driverRows, err := r.db.Query(ctx,
+		`SELECT d.public_id::text, d.full_name, d.phone,
+		        count(*)::int, COALESCE(sum(b.days), 0)::int, COALESCE(sum(b.total_amount + b.late_fee), 0)::bigint
+		 FROM bookings b
+		 JOIN drivers d ON d.id = b.driver_id
+		 WHERE `+countedBookings+` AND b.driver_id IS NOT NULL
+		 GROUP BY d.id, d.public_id, d.full_name, d.phone
+		 ORDER BY count(*) DESC, sum(b.total_amount + b.late_fee) DESC`, from, to)
+	if err != nil {
+		return OperationsReport{}, err
+	}
+	defer driverRows.Close()
+	for driverRows.Next() {
+		var row DriverReportRow
+		if err := driverRows.Scan(&row.DriverID, &row.FullName, &row.Phone, &row.Trips, &row.Days, &row.Revenue); err != nil {
+			return OperationsReport{}, err
+		}
+		out.Drivers = append(out.Drivers, row)
+	}
+	if err := driverRows.Err(); err != nil {
+		return OperationsReport{}, err
+	}
+
+	if err := r.db.QueryRow(ctx,
+		`SELECT count(*)::int,
+		        COALESCE(sum(pk.deposit_amount), 0)::bigint,
+		        count(ret.id)::int,
+		        COALESCE(sum(ret.deposit_amount), 0)::bigint,
+		        COALESCE(sum(GREATEST(pk.deposit_amount - ret.deposit_amount, 0)) FILTER (WHERE ret.id IS NOT NULL), 0)::bigint
+		 FROM bookings b
+		 JOIN handovers pk ON pk.booking_id = b.id AND pk.kind = 'pickup' AND pk.deposit_amount IS NOT NULL
+		 LEFT JOIN handovers ret ON ret.booking_id = b.id AND ret.kind = 'return' AND ret.deposit_amount IS NOT NULL
+		 WHERE lower(b.period) >= $1::date AND lower(b.period) < $2::date`, from, to).
+		Scan(&out.Deposits.CollectedCount, &out.Deposits.CollectedAmount, &out.Deposits.ReturnedCount, &out.Deposits.ReturnedAmount, &out.Deposits.KeptAmount); err != nil {
+		return OperationsReport{}, err
+	}
+
+	itemRows, err := r.db.Query(ctx,
+		`SELECT b.public_id::text, b.code, u.full_name, pk.deposit_amount, ret.deposit_amount,
+		        CASE WHEN ret.deposit_amount IS NOT NULL THEN GREATEST(pk.deposit_amount - ret.deposit_amount, 0) ELSE 0 END,
+		        ret.deposit_note
+		 FROM bookings b
+		 JOIN users u ON u.id = b.user_id
+		 JOIN handovers pk ON pk.booking_id = b.id AND pk.kind = 'pickup' AND pk.deposit_amount IS NOT NULL
+		 LEFT JOIN handovers ret ON ret.booking_id = b.id AND ret.kind = 'return' AND ret.deposit_amount IS NOT NULL
+		 WHERE lower(b.period) >= $1::date AND lower(b.period) < $2::date
+		 ORDER BY pk.handled_at DESC
+		 LIMIT 50`, from, to)
+	if err != nil {
+		return OperationsReport{}, err
+	}
+	defer itemRows.Close()
+	for itemRows.Next() {
+		var item DepositReportItem
+		if err := itemRows.Scan(&item.BookingID, &item.BookingCode, &item.Customer, &item.CollectedAmount, &item.ReturnedAmount, &item.KeptAmount, &item.DepositNote); err != nil {
+			return OperationsReport{}, err
+		}
+		out.Deposits.Items = append(out.Deposits.Items, item)
+	}
+	return out, itemRows.Err()
+}

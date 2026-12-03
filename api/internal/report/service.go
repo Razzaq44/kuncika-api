@@ -102,3 +102,19 @@ func parseRange(query RangeQuery) (time.Time, time.Time, error) {
 	}
 	return from, to, nil
 }
+
+func (s *Service) SalesDetails(ctx context.Context, query RangeQuery) (SalesDetails, error) {
+	from, to, err := parseRange(query)
+	if err != nil {
+		return SalesDetails{}, err
+	}
+	return s.repo.SalesDetails(ctx, from, to)
+}
+
+func (s *Service) Operations(ctx context.Context, query RangeQuery) (OperationsReport, error) {
+	from, to, err := parseRange(query)
+	if err != nil {
+		return OperationsReport{}, err
+	}
+	return s.repo.Operations(ctx, from, to)
+}
