@@ -28,7 +28,7 @@ func TestPickupNeedsTheSignedNote(t *testing.T) {
 		eq(t, call(t, "GET", adminBookingPath(id, ""), admin, nil).get("data", "pickup_note"), any(false), "pickup_note")
 	})
 	t.Run("a pickup without the note is refused and the booking stays confirmed", func(t *testing.T) {
-		expectError(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, nil)), 400, "invalid_request")
+		expectError(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, map[string]any{"deposit_amount": 1000000})), 400, "invalid_request")
 		eq(t, scalar[string](t, "SELECT status FROM bookings WHERE id = $1", id), "confirmed", "status")
 		eq(t, scalar[int](t, "SELECT count(*) FROM handovers WHERE booking_id = $1", id), 0, "handovers")
 	})
@@ -65,7 +65,7 @@ func TestPickupNeedsTheSignedNote(t *testing.T) {
 		eq(t, deleted[len(deleted)-1], first, "the old object is removed")
 	})
 	t.Run("with the note the pickup goes through, and after it the note can no longer be replaced", func(t *testing.T) {
-		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, nil)), 200)
+		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, map[string]any{"deposit_amount": 1000000})), 200)
 		expectError(t, putPickupNote(t, admin, id, "image/jpeg", jpegBytes), 409, "invalid_state")
 		eq(t, rawGet(t, path, admin).Code, 200, "the note stays readable")
 	})

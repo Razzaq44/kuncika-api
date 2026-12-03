@@ -16,6 +16,7 @@ import (
 	"go-rent/api/internal/commission"
 	"go-rent/api/internal/fleet"
 	"go-rent/api/internal/mailer"
+	"go-rent/api/internal/member"
 	"go-rent/api/internal/notify"
 	"go-rent/api/internal/payment"
 	"go-rent/api/internal/platform"
@@ -102,6 +103,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	bookingHandler.RegisterAdminRoutes(authed)
 
 	fleet.NewHandler(fleet.NewService(fleet.NewRepository(pool), photoStorage(config)).WithPrivateStorage(documentStorage(config))).RegisterRoutes(authed)
+	member.NewHandler(member.NewService(pool, documentStorage(config), notifier, memberDeposit(settingsService))).RegisterRoutes(authed, writeLimit)
 	report.NewHandler(report.NewService(report.NewRepository(pool))).RegisterRoutes(authed)
 	today.NewHandler(today.NewService(pool)).RegisterRoutes(authed)
 
@@ -117,6 +119,9 @@ func photoStorage(config platform.Config) fleet.Storage {
 
 func documentStorage(config platform.Config) fleet.PrivateStorage {
 	if config.SupabaseURL == "" || config.SupabaseServiceKey == "" || config.SupabasePrivateBucket == "" {
+		if config.PrivateStorageDir != "" {
+			return fleet.NewLocalStorage(config.PrivateStorageDir)
+		}
 		return nil
 	}
 	return fleet.NewSupabaseStorage(config.SupabaseURL, config.SupabaseServiceKey, config.SupabasePrivateBucket)

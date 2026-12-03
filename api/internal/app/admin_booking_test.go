@@ -140,7 +140,7 @@ func TestAdminBookingDetail(t *testing.T) {
 		expectStatus(t, paid, 200)
 		expectStatus(t, notify(t, notificationFor(paid.str("data", "order_id"), "200", "1000000.00", "settlement", "accept", "gopay")), 200)
 		attachPickupNote(t, id)
-		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, map[string]any{"notes": "Small scratch"})), 200)
+		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(1000, 80, map[string]any{"notes": "Small scratch", "deposit_amount": 1000000})), 200)
 
 		r := call(t, "GET", adminBookingPath(id, ""), admin, nil)
 		eq(t, r.str("data", "status"), "picked_up", "status")
@@ -573,7 +573,7 @@ func TestConcurrentAdminOperations(t *testing.T) {
 		id := confirmedBooking(t, customer, cars[0], 5, 8, 1000000)
 		attachPickupNote(t, id)
 		results := parallel(6, func(int) response {
-			return call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(100, 50, nil))
+			return call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(100, 50, map[string]any{"deposit_amount": 1000000}))
 		})
 		eq(t, countOutcome(results, 409, "invalid_state"), 5, "rejected")
 		eq(t, scalar[int](t, "SELECT count(*) FROM handovers WHERE booking_id = $1", id), 1, "handover")
@@ -582,9 +582,9 @@ func TestConcurrentAdminOperations(t *testing.T) {
 	t.Run("parallel returns succeed only once", func(t *testing.T) {
 		id := confirmedBooking(t, customer, cars[1], 5, 8, 1000000)
 		attachPickupNote(t, id)
-		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(100, 50, nil)), 200)
+		expectStatus(t, call(t, "POST", adminBookingPath(id, "pickup"), admin, handoverBody(100, 50, map[string]any{"deposit_amount": 1000000})), 200)
 		results := parallel(6, func(int) response {
-			return call(t, "POST", adminBookingPath(id, "return"), admin, handoverBody(200, 50, map[string]any{"late_days": 1}))
+			return call(t, "POST", adminBookingPath(id, "return"), admin, handoverBody(200, 50, map[string]any{"late_days": 1, "deposit_returned": 1000000}))
 		})
 		eq(t, countOutcome(results, 409, "invalid_state"), 5, "rejected")
 		eq(t, scalar[int](t, "SELECT count(*) FROM handovers WHERE booking_id = $1 AND kind = 'return'", id), 1, "handover")

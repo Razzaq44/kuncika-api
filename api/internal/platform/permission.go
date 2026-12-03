@@ -29,6 +29,8 @@ var StaffPermissions = []PermissionInfo{
 	{"voucher.manage", "Manage vouchers", "Marketing"},
 	{"report.revenue.read", "See the revenue report", "Reports"},
 	{"report.fleet.read", "See the fleet report", "Reports"},
+	{"member.read", "See member applications", "Members"},
+	{"member.review", "Decide member applications", "Members"},
 	{"commission.read", "See commission", "Money"},
 	{"commission.bill", "Issue commission statements", "Money"},
 	{"settings.manage", "Change the business settings", "Settings"},
@@ -48,6 +50,7 @@ var (
 			"booking.read_own",
 			"booking.cancel_own",
 			"payment.create_own",
+			"member.apply",
 		},
 		"admin": {
 			"car.read",
@@ -63,6 +66,8 @@ var (
 			"booking.reassign_driver",
 			"maintenance.write",
 			"driver_block.write",
+			"member.read",
+			"member.review",
 		},
 		"management": {
 			"report.revenue.read",

@@ -7,6 +7,7 @@ import (
 	"go-rent/api/internal/booking"
 	"go-rent/api/internal/commission"
 	"go-rent/api/internal/mailer"
+	"go-rent/api/internal/member"
 	"go-rent/api/internal/settings"
 )
 
@@ -26,6 +27,7 @@ func (b bookingRules) BookingRules(ctx context.Context) (booking.Rules, error) {
 		FullRefundPercent:    values.Int(settings.KeyFullRefundPercent),
 		PartialRefundPercent: values.Int(settings.KeyPartialRefundPercent),
 		CodePrefix:           values.Text(settings.KeyCodePrefix),
+		MemberDeposit:        int64(values.Int(settings.KeyMemberDeposit)),
 	}, nil
 }
 
@@ -62,5 +64,15 @@ func commissionDueDays(service *settings.Service) commission.DueDaysSource {
 			return 0, err
 		}
 		return values.Int(settings.KeyCommissionDueDays), nil
+	}
+}
+
+func memberDeposit(service *settings.Service) member.DepositSource {
+	return func(ctx context.Context) (int64, error) {
+		values, err := service.Values(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return int64(values.Int(settings.KeyMemberDeposit)), nil
 	}
 }

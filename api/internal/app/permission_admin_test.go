@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-var adminDefaults = []string{"car.read", "car.write", "driver.read", "driver.write", "booking.read", "booking.pickup", "booking.return", "booking.complete", "booking.cancel", "refund.override", "booking.reassign_driver", "maintenance.write", "driver_block.write"}
+var adminDefaults = []string{"car.read", "car.write", "driver.read", "driver.write", "booking.read", "booking.pickup", "booking.return", "booking.complete", "booking.cancel", "refund.override", "booking.reassign_driver", "maintenance.write", "driver_block.write", "member.read", "member.review"}
 
 const permissionsPath = "/admin/permissions"
 
-var allStaff = []string{"booking.read", "booking.pickup", "booking.return", "booking.complete", "booking.cancel", "booking.reassign_driver", "refund.override", "car.read", "car.write", "maintenance.write", "driver.read", "driver.write", "driver_block.write", "promotion.manage", "voucher.manage", "report.revenue.read", "report.fleet.read", "commission.read", "commission.bill", "settings.manage", "appearance.manage"}
+var allStaff = []string{"booking.read", "booking.pickup", "booking.return", "booking.complete", "booking.cancel", "booking.reassign_driver", "refund.override", "car.read", "car.write", "maintenance.write", "driver.read", "driver.write", "driver_block.write", "member.read", "member.review", "promotion.manage", "voucher.manage", "report.revenue.read", "report.fleet.read", "commission.read", "commission.bill", "settings.manage", "appearance.manage"}
 
 func restoreRoles(t *testing.T, token string) {
 	t.Helper()
@@ -61,12 +61,12 @@ func TestPermissionMatrix(t *testing.T) {
 	_, token := newSuperadmin(t)
 	r := call(t, "GET", permissionsPath, token, nil)
 	expectStatus(t, r, 200)
-	eq(t, len(r.get("data", "permissions").([]any)), 22, "every staff permission is listed")
+	eq(t, len(r.get("data", "permissions").([]any)), 24, "every staff permission is listed")
 	eq(t, r.str("data", "roles", 0, "role"), "admin", "admin first")
 	eq(t, len(stringsAt(t, r, "data", "roles", 0, "permissions")), len(adminDefaults), "admin defaults")
 	eq(t, r.str("data", "roles", 1, "role"), "management", "management second")
 	eq(t, r.str("data", "roles", 2, "role"), "superadmin", "superadmin last")
-	eq(t, len(stringsAt(t, r, "data", "roles", 2, "permissions")), 22, "the superadmin starts with every permission")
+	eq(t, len(stringsAt(t, r, "data", "roles", 2, "permissions")), 24, "the superadmin starts with every permission")
 }
 
 func TestChangingWhatARoleMayDo(t *testing.T) {
@@ -155,6 +155,6 @@ func TestTheSuperadminCanSwitchFeaturesOffButNeverLoseThePermissionPage(t *testi
 
 	expectStatus(t, call(t, "PUT", permissionsPath+"/superadmin", token, map[string]any{"permissions": allStaff}), 200)
 	expectStatus(t, call(t, "GET", "/admin/promotions", token, nil), 200)
-	eq(t, len(stringsAt(t, call(t, "GET", permissionsPath, token, nil), "data", "roles", 2, "permissions")), 22, "all back, with the permission page")
+	eq(t, len(stringsAt(t, call(t, "GET", permissionsPath, token, nil), "data", "roles", 2, "permissions")), 24, "all back, with the permission page")
 	expectError(t, call(t, "PUT", permissionsPath+"/superadmin", token, map[string]any{"permissions": []string{"permission.manage", "car.fly"}}), 400, "invalid_request")
 }

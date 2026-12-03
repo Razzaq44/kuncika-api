@@ -54,6 +54,8 @@ type businessProfile struct {
 	Address *string `json:"address"`
 	Phone   *string `json:"phone"`
 	Email   *string `json:"email"`
+
+	MemberDeposit int `json:"member_deposit"`
 }
 
 func (h *Handler) business(c *gin.Context) {
@@ -68,5 +70,5 @@ func (h *Handler) business(c *gin.Context) {
 		}
 		return nil
 	}
-	platform.OK(c, http.StatusOK, businessProfile{Name: filled(KeyPartnerName), Address: filled(KeyPartnerAddress), Phone: filled(KeyPartnerPhone), Email: filled(KeyPartnerEmail)})
+	platform.OK(c, http.StatusOK, businessProfile{Name: filled(KeyPartnerName), Address: filled(KeyPartnerAddress), Phone: filled(KeyPartnerPhone), Email: filled(KeyPartnerEmail), MemberDeposit: values.Int(KeyMemberDeposit)})
 }

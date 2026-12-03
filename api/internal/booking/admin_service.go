@@ -31,6 +31,8 @@ type PickupInput struct {
 	OdometerKM *int    `json:"odometer_km" binding:"required,gte=0,lte=2000000"`
 	FuelLevel  *int    `json:"fuel_level" binding:"required,gte=0,lte=100"`
 	Notes      *string `json:"notes" binding:"omitempty,max=1000"`
+
+	DepositAmount *int64 `json:"deposit_amount" binding:"omitempty,gte=0,lte=100000000"`
 }
 
 type ReturnInput struct {
@@ -38,6 +40,9 @@ type ReturnInput struct {
 	FuelLevel  *int    `json:"fuel_level" binding:"required,gte=0,lte=100"`
 	Notes      *string `json:"notes" binding:"omitempty,max=1000"`
 	LateDays   *int    `json:"late_days" binding:"omitempty,gte=0,lte=365"`
+
+	DepositReturned *int64  `json:"deposit_returned" binding:"omitempty,gte=0,lte=100000000"`
+	DepositNote     *string `json:"deposit_note" binding:"omitempty,max=500"`
 }
 
 type AdminCancelInput struct {
@@ -90,18 +95,39 @@ func (s *Service) AdminList(ctx context.Context, query AdminListQuery) ([]AdminL
 
 func (s *Service) AdminDetail(ctx context.Context, publicID string) (AdminDetail, error) {
 	detail, err := s.repo.AdminFind(ctx, publicID)
-	return detail, mapAdminError(err)
+	if err != nil {
+		return detail, mapAdminError(err)
+	}
+	if detail.RentalType == "self_drive" && !detail.Member {
+		rules, err := s.currentRules(ctx)
+		if err != nil {
+			return AdminDetail{}, err
+		}
+		detail.DepositDue = rules.MemberDeposit
+	}
+	return detail, nil
 }
 
 func (s *Service) Pickup(ctx context.Context, publicID string, adminID int64, input PickupInput) (Booking, error) {
+	detail, err := s.AdminDetail(ctx, publicID)
+	if err != nil {
+		return Booking{}, err
+	}
+	if detail.Status == "confirmed" && detail.DepositDue > 0 && (input.DepositAmount == nil || *input.DepositAmount < detail.DepositDue) {
+		return Booking{}, platform.InvalidRequest(gin.H{"deposit_amount": fmt.Sprintf("a renter who is not a member leaves a deposit of %d", detail.DepositDue)})
+	}
 	updated, err := s.repo.Pickup(ctx, publicID, adminID, HandoverParams{
 		OdometerKM: *input.OdometerKM, FuelLevel: *input.FuelLevel, Notes: blankToNil(input.Notes),
+		DepositAmount: input.DepositAmount,
 	})
 	return updated, mapAdminError(err)
 }
 
 func (s *Service) Return(ctx context.Context, publicID string, adminID int64, input ReturnInput) (ReturnResult, error) {
-	params := HandoverParams{OdometerKM: *input.OdometerKM, FuelLevel: *input.FuelLevel, Notes: blankToNil(input.Notes)}
+	params := HandoverParams{
+		OdometerKM: *input.OdometerKM, FuelLevel: *input.FuelLevel, Notes: blankToNil(input.Notes),
+		DepositAmount: input.DepositReturned, DepositNote: blankToNil(input.DepositNote),
+	}
 	if input.LateDays != nil {
 		params.LateDays = *input.LateDays
 	}
@@ -148,6 +174,12 @@ func mapAdminError(err error) error {
 		return platform.InvalidRequest(gin.H{"odometer_km": "must not be lower than the odometer at pickup"})
 	case errors.Is(err, ErrNoPickupNote):
 		return platform.InvalidRequest(gin.H{"signed_note": "upload the photo of the note signed by the renter first"})
+	case errors.Is(err, ErrDepositNotReturned):
+		return platform.InvalidRequest(gin.H{"deposit_returned": "write how much of the deposit went back, 0 if none"})
+	case errors.Is(err, ErrDepositTooLarge):
+		return platform.InvalidRequest(gin.H{"deposit_returned": "exceeds the deposit received at pickup"})
+	case errors.Is(err, ErrDepositNoteMissing):
+		return platform.InvalidRequest(gin.H{"deposit_note": "write why part of the deposit is kept"})
 	case errors.Is(err, ErrRefundTooLarge):
 		return platform.InvalidRequest(gin.H{"refund_amount": "exceeds the amount paid"})
 	}

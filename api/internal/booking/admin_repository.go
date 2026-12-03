@@ -15,6 +15,10 @@ var (
 	ErrBadOdometer    = errors.New("odometer lower than at pickup")
 	ErrRefundTooLarge = errors.New("refund exceeds the paid amount")
 	ErrNoPickupNote   = errors.New("no signed note for the pickup")
+
+	ErrDepositTooLarge    = errors.New("returned deposit exceeds the received one")
+	ErrDepositNoteMissing = errors.New("no reason for the kept deposit")
+	ErrDepositNotReturned = errors.New("the held deposit is not accounted for")
 )
 
 type CustomerBrief struct {
@@ -56,6 +60,9 @@ type Handover struct {
 	Notes      *string   `json:"notes"`
 	HandledBy  *string   `json:"handled_by"`
 	HandledAt  time.Time `json:"handled_at"`
+
+	DepositAmount *int64  `json:"deposit_amount"`
+	DepositNote   *string `json:"deposit_note"`
 }
 
 type AdminEvent struct {
@@ -74,6 +81,8 @@ type AdminDetail struct {
 	CancelledAt  *time.Time     `json:"cancelled_at"`
 	NeedsReview  bool           `json:"needs_review"`
 	PickupNote   bool           `json:"pickup_note"`
+	Member       bool           `json:"member"`
+	DepositDue   int64          `json:"deposit_due"`
 	Car          CarBrief       `json:"car"`
 	Customer     CustomerBrief  `json:"customer"`
 	Driver       *DriverFull    `json:"driver"`
@@ -98,6 +107,9 @@ type HandoverParams struct {
 	FuelLevel  int
 	Notes      *string
 	LateDays   int
+
+	DepositAmount *int64
+	DepositNote   *string
 }
 
 type ReturnResult struct {
@@ -188,10 +200,11 @@ func (r *Repository) AdminFind(ctx context.Context, publicID string) (AdminDetai
 	dests := append(row.dests(), &detail.LateFee, &detail.CancelReason, &detail.CancelledBy, &detail.CancelledAt,
 		&detail.NeedsReview, &detail.PickupNote, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &detail.Car.ThumbnailURL,
 		&detail.Customer.ID, &detail.Customer.FullName, &detail.Customer.Email, &detail.Customer.Phone,
-		&driverID, &driverName, &driverPhone)
+		&driverID, &driverName, &driverPhone, &detail.Member)
 	err := r.db.QueryRow(ctx,
 		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`, b.pickup_note_path IS NOT NULL,
-		        c.slug, c.brand, c.model, `+carThumbnail+`, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone
+		        c.slug, c.brand, c.model, `+carThumbnail+`, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone,
+		        EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = b.user_id AND m.status = 'active')
 		 FROM bookings b
 		 JOIN cars c ON c.id = b.car_id
 		 JOIN users u ON u.id = b.user_id
@@ -273,12 +286,28 @@ func (r *Repository) Return(ctx context.Context, publicID string, adminID int64,
 	}
 
 	var pickupOdometer int
-	err = tx.QueryRow(ctx, `SELECT odometer_km FROM handovers WHERE booking_id = $1 AND kind = 'pickup'`, id).Scan(&pickupOdometer)
+	var deposit *int64
+	err = tx.QueryRow(ctx, `SELECT odometer_km, deposit_amount FROM handovers WHERE booking_id = $1 AND kind = 'pickup'`, id).Scan(&pickupOdometer, &deposit)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return ReturnResult{}, err
 	}
 	if params.OdometerKM < pickupOdometer {
 		return ReturnResult{}, ErrBadOdometer
+	}
+	if params.DepositAmount == nil && deposit != nil && *deposit > 0 {
+		return ReturnResult{}, ErrDepositNotReturned
+	}
+	if returned := params.DepositAmount; returned != nil {
+		var received int64
+		if deposit != nil {
+			received = *deposit
+		}
+		if *returned > received {
+			return ReturnResult{}, ErrDepositTooLarge
+		}
+		if *returned < received && params.DepositNote == nil {
+			return ReturnResult{}, ErrDepositNoteMissing
+		}
 	}
 
 	lateFee := int64(params.LateDays) * (locked.dailyRate + locked.driverFee) * 3 / 2
@@ -511,7 +540,7 @@ func (r *Repository) adminPayments(ctx context.Context, bookingID int64) ([]Admi
 
 func (r *Repository) adminHandovers(ctx context.Context, bookingID int64) ([]Handover, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT kind, odometer_km, fuel_level, notes, (SELECT public_id::text FROM users WHERE id = handled_by), handled_at
+		`SELECT kind, odometer_km, fuel_level, notes, (SELECT public_id::text FROM users WHERE id = handled_by), handled_at, deposit_amount, deposit_note
 		 FROM handovers WHERE booking_id = $1 ORDER BY id`, bookingID)
 	if err != nil {
 		return nil, err
@@ -522,7 +551,7 @@ func (r *Repository) adminHandovers(ctx context.Context, bookingID int64) ([]Han
 	for rows.Next() {
 		var handover Handover
 		if err := rows.Scan(&handover.Kind, &handover.OdometerKM, &handover.FuelLevel,
-			&handover.Notes, &handover.HandledBy, &handover.HandledAt); err != nil {
+			&handover.Notes, &handover.HandledBy, &handover.HandledAt, &handover.DepositAmount, &handover.DepositNote); err != nil {
 			return nil, err
 		}
 		handovers = append(handovers, handover)
@@ -582,9 +611,9 @@ func markRefunded(ctx context.Context, tx pgx.Tx, paymentID, refund int64) error
 
 func insertHandover(ctx context.Context, tx pgx.Tx, bookingID int64, kind string, adminID int64, params HandoverParams) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO handovers (booking_id, kind, odometer_km, fuel_level, notes, handled_by)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		bookingID, kind, params.OdometerKM, params.FuelLevel, params.Notes, adminID)
+		`INSERT INTO handovers (booking_id, kind, odometer_km, fuel_level, notes, handled_by, deposit_amount, deposit_note)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		bookingID, kind, params.OdometerKM, params.FuelLevel, params.Notes, adminID, params.DepositAmount, params.DepositNote)
 	return err
 }
 

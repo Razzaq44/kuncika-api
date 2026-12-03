@@ -103,3 +103,34 @@ func formatRupiah(amount int64) string {
 	}
 	return "IDR " + strings.Join(append([]string{digits}, grouped...), ",")
 }
+
+func (n *Notifier) MembershipChanged(ctx context.Context, userID int64, status, note string) {
+	subjects := map[string]string{
+		"survey":   "Your membership survey is today",
+		"active":   "You are now a member",
+		"rejected": "Your membership application was not approved",
+	}
+	texts := map[string]string{
+		"survey":   "Our team will visit you today to survey your membership application. Please be reachable at the phone number you gave.",
+		"active":   "Your membership is active. You no longer need to leave a deposit when you pick up a car.",
+		"rejected": "We could not approve your membership application. You can correct it and apply again.",
+	}
+	subject, wanted := subjects[status]
+	if !wanted || n.sender == nil {
+		return
+	}
+	var email, fullName string
+	if err := n.db.QueryRow(ctx, `SELECT email, full_name FROM users WHERE id = $1`, userID).Scan(&email, &fullName); err != nil {
+		log.Printf("notify: load user %d: %v", userID, err)
+		return
+	}
+	text := texts[status]
+	if note != "" {
+		label := "Note from our team: "
+		if status == "rejected" {
+			label = "Reason: "
+		}
+		text += "\n\n" + label + note
+	}
+	mailer.Dispatch(n.sender, mailer.Message{To: email, Subject: subject, Text: "Hello " + fullName + ",\n\n" + text + "\n"})
+}

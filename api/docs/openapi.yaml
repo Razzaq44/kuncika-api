@@ -39,6 +39,7 @@ tags:
   - name: Settings
   - name: Promotions
   - name: Commission
+  - name: Members
 paths:
   /cars:
     get:
@@ -919,7 +920,8 @@ paths:
       description: |
         Public. The business name, address, phone and contact email the partner entered under General in the back office
         (the settings `general.partner_name`, `general.address`, `general.phone` and `general.email`). A field the partner
-        left empty is null; the storefront then falls back to the product name.
+        left empty is null; the storefront then falls back to the product name. `member_deposit` is the setting
+        `booking.member_deposit`.
       security: []
       responses:
         '200': {description: The profile, content: {application/json: {schema: {$ref: '#/components/schemas/BusinessResponse'}}}}
@@ -1499,6 +1501,146 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
 
+  /me/membership:
+    get:
+      tags: [Members]
+      summary: The signed-in customer's membership application
+      description: |
+        A customer who never applied gets an empty application with status `draft`. `deposit_amount` is the
+        deposit a self-drive renter who is not a member leaves at pickup.
+      x-permission: member.apply
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The membership, content: {application/json: {schema: {$ref: '#/components/schemas/MyMembershipResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Members]
+      summary: Save the applicant's details
+      description: Only while the status is `draft`, `rejected` or `revoked` (`409 invalid_state` otherwise).
+      x-permission: member.apply
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MembershipDetailsRequest'}}}}
+      responses:
+        '200': {description: The membership, content: {application/json: {schema: {$ref: '#/components/schemas/MyMembershipResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /me/membership/documents/{kind}:
+    parameters: [{name: kind, in: path, required: true, schema: {type: string, enum: [ktp, kk, sim, selfie, residence, job]}}]
+    get:
+      tags: [Members]
+      summary: The customer's own uploaded document
+      x-permission: member.apply
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The image, content: {image/jpeg: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Members]
+      summary: Upload or replace one document
+      description: |
+        `multipart/form-data` with the field `file`: a JPEG, PNG or WebP of at most 5 MB, stored privately.
+        Only while the application can still be edited.
+      x-permission: member.apply
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [file], properties: {file: {type: string, format: binary}}}
+      responses:
+        '200': {description: The membership, content: {application/json: {schema: {$ref: '#/components/schemas/MyMembershipResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '502': {description: The file storage did not accept the upload}
+        '503': {description: Document storage is not configured}
+  /me/membership/submit:
+    post:
+      tags: [Members]
+      summary: Send the application for review
+      description: |
+        Needs a verified email, the details and the KTP, KK, SIM, selfie and job documents, plus the residence
+        document when the domicile address differs from the KTP address.
+      x-permission: member.apply
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The membership, content: {application/json: {schema: {$ref: '#/components/schemas/MyMembershipResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /admin/members:
+    get:
+      tags: [Members]
+      summary: Membership applications, newest first
+      description: Applications that were never submitted are left out.
+      x-permission: member.read
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [submitted, survey, verification, active, rejected, revoked]}}
+        - {name: q, in: query, description: 'Name, email or phone', schema: {type: string, maxLength: 100}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200': {description: The applications, content: {application/json: {schema: {$ref: '#/components/schemas/MembershipListResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/members/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      tags: [Members]
+      summary: One application with its history
+      x-permission: member.read
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The application, content: {application/json: {schema: {$ref: '#/components/schemas/AdminMembershipResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/members/{id}/documents/{kind}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {name: kind, in: path, required: true, schema: {type: string, enum: [ktp, kk, sim, selfie, residence, job]}}]
+    get:
+      tags: [Members]
+      summary: One document of an application
+      x-permission: member.read
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: The image, content: {image/jpeg: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/members/{id}/status:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      tags: [Members]
+      summary: Move an application to its next status
+      description: |
+        `survey` (submitted to survey), `verification` (survey to verification), `approve` (verification to active),
+        `reject` (submitted, survey or verification to rejected) and `revoke` (active to revoked). `reject` and
+        `revoke` need a note. The applicant is emailed on `survey`, `approve` and `reject`.
+      x-permission: member.review
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MembershipDecisionRequest'}}}}
+      responses:
+        '200': {description: The application, content: {application/json: {schema: {$ref: '#/components/schemas/AdminMembershipResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
 components:
   securitySchemes:
     bearerAuth:
@@ -2349,7 +2491,7 @@ components:
         created_at: {type: string, format: date-time}
     Handover:
       type: object
-      required: [kind, odometer_km, fuel_level, notes, handled_by, handled_at]
+      required: [kind, odometer_km, fuel_level, notes, handled_by, handled_at, deposit_amount, deposit_note]
       properties:
         kind: {type: string, enum: [pickup, return]}
         odometer_km: {type: integer}
@@ -2357,6 +2499,8 @@ components:
         notes: {type: string, nullable: true}
         handled_by: {type: string, format: uuid, nullable: true}
         handled_at: {type: string, format: date-time}
+        deposit_amount: {type: integer, format: int64, nullable: true, description: 'Received (pickup) or given back (return)'}
+        deposit_note: {type: string, nullable: true, description: Why part of the deposit was kept}
     AdminEvent:
       type: object
       required: [from_status, to_status, actor_id, note, created_at]
@@ -2377,7 +2521,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Booking'
         - type: object
-          required: [late_fee, cancel_reason, cancelled_by, cancelled_at, needs_review, pickup_note, car, customer, driver, payments, handovers, events]
+          required: [late_fee, cancel_reason, cancelled_by, cancelled_at, needs_review, pickup_note, member, deposit_due, car, customer, driver, payments, handovers, events]
           properties:
             late_fee: {type: integer, format: int64}
             cancel_reason: {type: string, nullable: true}
@@ -2385,6 +2529,8 @@ components:
             cancelled_at: {type: string, format: date-time, nullable: true}
             needs_review: {type: boolean}
             pickup_note: {type: boolean, description: Whether the photo of the signed pickup note has been uploaded}
+            member: {type: boolean, description: Whether the customer is an active member}
+            deposit_due: {type: integer, format: int64, description: 'Deposit to take at pickup; 0 for a member or a rental with a driver'}
             car: {$ref: '#/components/schemas/CarBrief'}
             customer: {$ref: '#/components/schemas/CustomerBrief'}
             driver: {allOf: [{$ref: '#/components/schemas/AdminDriver'}], nullable: true}
@@ -2399,6 +2545,7 @@ components:
         odometer_km: {type: integer, minimum: 0, maximum: 2000000}
         fuel_level: {type: integer, minimum: 0, maximum: 100}
         notes: {type: string, maxLength: 1000}
+        deposit_amount: {type: integer, format: int64, minimum: 0, maximum: 100000000, description: 'Deposit received in rupiah; required, at least deposit_due, when deposit_due is above 0'}
     ReturnRequest:
       type: object
       required: [odometer_km, fuel_level]
@@ -2407,6 +2554,8 @@ components:
         fuel_level: {type: integer, minimum: 0, maximum: 100}
         notes: {type: string, maxLength: 1000}
         late_days: {type: integer, minimum: 0, maximum: 365, default: 0}
+        deposit_returned: {type: integer, format: int64, minimum: 0, maximum: 100000000, description: 'Required when a deposit was received (0 if none goes back); may not exceed it'}
+        deposit_note: {type: string, maxLength: 500, description: Required when less than the received deposit is given back}
     ReturnResult:
       allOf:
         - $ref: '#/components/schemas/Booking'
@@ -2488,13 +2637,110 @@ components:
           example: {booking.max_rental_days: 14, booking.code_prefix: ACME}
     BusinessProfile:
       type: object
-      required: [name, address, phone, email]
+      required: [name, address, phone, email, member_deposit]
       properties:
         name: {type: string, nullable: true}
         address: {type: string, nullable: true}
         phone: {type: string, nullable: true}
         email: {type: string, nullable: true}
+        member_deposit: {type: integer, minimum: 0}
     BusinessResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/BusinessProfile'}}}
+    MembershipStatus: {type: string, enum: [draft, submitted, survey, verification, active, rejected, revoked]}
+    Membership:
+      type: object
+      required: [status, nik, kk_number, ktp_address, domicile_address, phone, reason, submitted_at, decided_at, documents, residence_required, events]
+      properties:
+        status: {$ref: '#/components/schemas/MembershipStatus'}
+        nik: {type: string, nullable: true}
+        kk_number: {type: string, nullable: true}
+        ktp_address: {type: string, nullable: true}
+        domicile_address: {type: string, nullable: true}
+        phone: {type: string, nullable: true}
+        reason: {type: string, nullable: true, description: Why it was rejected or revoked}
+        submitted_at: {type: string, format: date-time, nullable: true}
+        decided_at: {type: string, format: date-time, nullable: true}
+        documents:
+          type: object
+          description: Which documents have been uploaded
+          required: [ktp, kk, sim, selfie, residence, job]
+          properties:
+            ktp: {type: boolean}
+            kk: {type: boolean}
+            sim: {type: boolean}
+            selfie: {type: boolean}
+            residence: {type: boolean}
+            job: {type: boolean}
+        residence_required: {type: boolean}
+        events:
+          type: array
+          items:
+            type: object
+            required: [status, note, created_at]
+            properties:
+              status: {$ref: '#/components/schemas/MembershipStatus'}
+              note: {type: string, nullable: true}
+              created_at: {type: string, format: date-time}
+    MyMembershipResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          allOf:
+            - $ref: '#/components/schemas/Membership'
+            - type: object
+              required: [deposit_amount]
+              properties:
+                deposit_amount: {type: integer, format: int64}
+    Applicant:
+      type: object
+      required: [id, full_name, email]
+      properties:
+        id: {type: string, format: uuid}
+        full_name: {type: string}
+        email: {type: string}
+    AdminMembershipResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          allOf:
+            - $ref: '#/components/schemas/Membership'
+            - type: object
+              required: [id, applicant]
+              properties:
+                id: {type: string, format: uuid}
+                applicant: {$ref: '#/components/schemas/Applicant'}
+    MembershipListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, status, applicant, phone, submitted_at]
+            properties:
+              id: {type: string, format: uuid}
+              status: {$ref: '#/components/schemas/MembershipStatus'}
+              applicant: {$ref: '#/components/schemas/Applicant'}
+              phone: {type: string, nullable: true}
+              submitted_at: {type: string, format: date-time, nullable: true}
+        meta: {$ref: '#/components/schemas/Meta'}
+    MembershipDetailsRequest:
+      type: object
+      required: [nik, kk_number, ktp_address, domicile_address, phone]
+      properties:
+        nik: {type: string, pattern: '^[0-9]{16}$'}
+        kk_number: {type: string, pattern: '^[0-9]{16}$'}
+        ktp_address: {type: string, minLength: 10, maxLength: 300}
+        domicile_address: {type: string, minLength: 10, maxLength: 300}
+        phone: {type: string}
+    MembershipDecisionRequest:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [survey, verification, approve, reject, revoke]}
+        note: {type: string, maxLength: 500}
     CommissionRate:
       type: object
       required: [payment_type, label, mdr_bps, commission_bps]

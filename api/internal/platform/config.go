@@ -26,6 +26,7 @@ type Config struct {
 	SupabaseServiceKey    string
 	SupabaseBucket        string
 	SupabasePrivateBucket string
+	PrivateStorageDir     string
 
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
@@ -63,6 +64,7 @@ func LoadConfig() Config {
 		SupabaseServiceKey:    getEnv("SUPABASE_SERVICE_KEY", ""),
 		SupabaseBucket:        getEnv("SUPABASE_BUCKET", "car-photos"),
 		SupabasePrivateBucket: getEnv("SUPABASE_PRIVATE_BUCKET", "driver-documents"),
+		PrivateStorageDir:     getEnv("PRIVATE_STORAGE_DIR", ""),
 
 		CORSAllowedOrigins: splitList(getEnv("CORS_ALLOWED_ORIGINS", "")),
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),

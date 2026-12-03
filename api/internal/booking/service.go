@@ -23,6 +23,7 @@ const (
 	releaseTimeout          = 15 * time.Second
 	idempotencyRetention    = 24 * time.Hour
 	defaultCodePrefix       = "RC"
+	defaultMemberDeposit    = 1000000
 )
 
 type CreateInput struct {
@@ -221,6 +222,7 @@ type Rules struct {
 	FullRefundPercent    int
 	PartialRefundPercent int
 	CodePrefix           string
+	MemberDeposit        int64
 }
 
 func DefaultRules() Rules {
@@ -231,6 +233,7 @@ func DefaultRules() Rules {
 		FullRefundPercent:    fullRefundPercent,
 		PartialRefundPercent: partialRefundPercent,
 		CodePrefix:           defaultCodePrefix,
+		MemberDeposit:        defaultMemberDeposit,
 	}
 }
 

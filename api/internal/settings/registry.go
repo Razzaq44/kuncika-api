@@ -21,6 +21,7 @@ const (
 	KeyCommissionFlatFee    = "commission.flat_fee"
 	KeyCommissionDueDays    = "commission.due_days"
 	KeyEmailFooter          = "email.footer"
+	KeyMemberDeposit        = "booking.member_deposit"
 	KeyPartnerName          = "general.partner_name"
 	KeyPartnerAddress       = "general.address"
 	KeyPartnerPhone         = "general.phone"
@@ -61,6 +62,7 @@ var definitions = []Definition{
 	integer(KeyMaxRentalDays, 30, 1, 365, "Longest rental a customer can book, in days"),
 	integer(KeyHoldMinutes, 15, 1, 1440, "Minutes a new booking is held while waiting for payment"),
 	text(KeyCodePrefix, "RC", 6, `^[A-Z0-9]{2,6}$`, "Letters and digits a new booking code starts with; codes already issued keep theirs"),
+	integer(KeyMemberDeposit, 1000000, 0, 100000000, "Deposit in rupiah a self-drive renter who is not a member leaves at pickup; 0 asks for none"),
 	integer(KeyFullRefundMinDays, 3, 1, 365, "A cancellation at least this many days before the start gets the full refund percent"),
 	integer(KeyFullRefundPercent, 100, 0, 100, "Refund percent for a cancellation made early enough"),
 	integer(KeyPartialRefundPercent, 50, 0, 100, "Refund percent for a later cancellation, until the day before the start; it cannot exceed the full refund percent"),
