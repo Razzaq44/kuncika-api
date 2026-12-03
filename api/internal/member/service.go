@@ -59,6 +59,7 @@ type Storage interface {
 
 type Notifier interface {
 	MembershipChanged(ctx context.Context, userID int64, status, note string)
+	MembershipSubmitted(ctx context.Context, userID int64)
 }
 
 type DepositSource func(ctx context.Context) (int64, error)
@@ -291,6 +292,9 @@ func (s *Service) Submit(ctx context.Context, userID int64) (MyMembership, error
 	}
 	if err := s.move(ctx, found.id, userID, []string{found.Status}, "submitted", nil); err != nil {
 		return MyMembership{}, err
+	}
+	if s.notifier != nil {
+		s.notifier.MembershipSubmitted(ctx, userID)
 	}
 	return s.Mine(ctx, userID)
 }

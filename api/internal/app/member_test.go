@@ -85,6 +85,7 @@ func TestMembershipFromApplicationToActive(t *testing.T) {
 		r := call(t, "POST", myMembership+"/submit", customer, nil)
 		expectStatus(t, r, 200)
 		eq(t, r.str("data", "status"), "submitted", "status")
+		waitForMail(t, "admin@example.com", "New membership application from Test budi@example.com", 1)
 		expectError(t, call(t, "PUT", myMembership, customer, memberDetails("Jalan Kenanga 5, Kota Depok")), 409, "invalid_state")
 		expectError(t, putMemberDocument(t, customer, "ktp", jpegBytes), 409, "invalid_state")
 		list := call(t, "GET", "/admin/members?status=submitted&q=budi", admin, nil)

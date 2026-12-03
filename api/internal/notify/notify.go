@@ -134,3 +134,34 @@ func (n *Notifier) MembershipChanged(ctx context.Context, userID int64, status, 
 	}
 	mailer.Dispatch(n.sender, mailer.Message{To: email, Subject: subject, Text: "Hello " + fullName + ",\n\n" + text + "\n"})
 }
+
+func (n *Notifier) MembershipSubmitted(ctx context.Context, userID int64) {
+	if n.sender == nil {
+		return
+	}
+	var email, fullName string
+	if err := n.db.QueryRow(ctx, `SELECT email, full_name FROM users WHERE id = $1`, userID).Scan(&email, &fullName); err != nil {
+		log.Printf("notify: load applicant %d: %v", userID, err)
+		return
+	}
+	rows, err := n.db.Query(ctx,
+		`SELECT DISTINCT email
+		 FROM users
+		 WHERE email_verified_at IS NOT NULL
+		   AND (role = 'superadmin' OR role IN (SELECT role FROM role_permissions WHERE permission = 'member.review'))`)
+	if err != nil {
+		log.Printf("notify: load membership reviewers: %v", err)
+		return
+	}
+	defer rows.Close()
+	subject := fmt.Sprintf("New membership application from %s", fullName)
+	text := fmt.Sprintf("Hello,\n\n%s (%s) sent a membership application for review.\n", fullName, email)
+	for rows.Next() {
+		var to string
+		if err := rows.Scan(&to); err != nil {
+			log.Printf("notify: scan reviewer email: %v", err)
+			return
+		}
+		mailer.Dispatch(n.sender, mailer.Message{To: to, Subject: subject, Text: text})
+	}
+}
