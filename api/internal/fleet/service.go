@@ -45,9 +45,10 @@ type CreateCarInput struct {
 	Transmission   string  `json:"transmission" binding:"required,oneof=manual automatic"`
 	Seats          int     `json:"seats" binding:"required,gt=0,lte=20"`
 	FuelType       string  `json:"fuel_type" binding:"required,oneof=petrol diesel electric hybrid"`
-	DailyRate      *int64  `json:"daily_rate" binding:"required,gte=0,lte=100000000"`
-	DriverDailyFee *int64  `json:"driver_daily_fee" binding:"omitempty,gte=0,lte=100000000"`
-	Description    *string `json:"description" binding:"omitempty,max=2000"`
+	DailyRate           *int64  `json:"daily_rate" binding:"required,gte=0,lte=100000000"`
+	DriverDailyFee      *int64  `json:"driver_daily_fee" binding:"omitempty,gte=0,lte=100000000"`
+	WithDriverDailyRate *int64  `json:"with_driver_daily_rate" binding:"omitempty,gte=0,lte=100000000"`
+	Description         *string `json:"description" binding:"omitempty,max=2000"`
 	Status         *string `json:"status" binding:"omitempty,oneof=active inactive"`
 }
 
@@ -60,9 +61,10 @@ type UpdateCarInput struct {
 	Transmission   *string `json:"transmission" binding:"omitempty,oneof=manual automatic"`
 	Seats          *int    `json:"seats" binding:"omitempty,gt=0,lte=20"`
 	FuelType       *string `json:"fuel_type" binding:"omitempty,oneof=petrol diesel electric hybrid"`
-	DailyRate      *int64  `json:"daily_rate" binding:"omitempty,gte=0,lte=100000000"`
-	DriverDailyFee *int64  `json:"driver_daily_fee" binding:"omitempty,gte=0,lte=100000000"`
-	Description    *string `json:"description" binding:"omitempty,max=2000"`
+	DailyRate           *int64  `json:"daily_rate" binding:"omitempty,gte=0,lte=100000000"`
+	DriverDailyFee      *int64  `json:"driver_daily_fee" binding:"omitempty,gte=0,lte=100000000"`
+	WithDriverDailyRate *int64  `json:"with_driver_daily_rate" binding:"omitempty,gte=0,lte=100000000"`
+	Description         *string `json:"description" binding:"omitempty,max=2000"`
 	Status         *string `json:"status" binding:"omitempty,oneof=active inactive"`
 }
 
@@ -153,7 +155,7 @@ func (s *Service) CreateCar(ctx context.Context, input CreateCarInput) (Car, err
 	car, err := s.repo.CreateCar(ctx, slugify(brand, model, input.Year), CarFields{
 		PlateNumber: &plate, Brand: &brand, Model: &model, Year: &input.Year, Category: &input.Category,
 		Transmission: &input.Transmission, Seats: &input.Seats, FuelType: &input.FuelType,
-		DailyRate: input.DailyRate, DriverDailyFee: input.DriverDailyFee,
+		DailyRate: input.DailyRate, DriverDailyFee: input.DriverDailyFee, WithDriverDailyRate: input.WithDriverDailyRate,
 		Description: input.Description, Status: input.Status,
 	})
 	return car, mapError(err)
@@ -163,7 +165,7 @@ func (s *Service) UpdateCar(ctx context.Context, id string, input UpdateCarInput
 	fields := CarFields{
 		Brand: trimmed(input.Brand), Model: trimmed(input.Model), Year: input.Year, Category: input.Category,
 		Transmission: input.Transmission, Seats: input.Seats, FuelType: input.FuelType,
-		DailyRate: input.DailyRate, DriverDailyFee: input.DriverDailyFee,
+		DailyRate: input.DailyRate, DriverDailyFee: input.DriverDailyFee, WithDriverDailyRate: input.WithDriverDailyRate,
 		Description: input.Description, Status: input.Status,
 	}
 	if input.PlateNumber != nil {

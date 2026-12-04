@@ -36,10 +36,11 @@ type PickupInput struct {
 }
 
 type ReturnInput struct {
-	OdometerKM *int    `json:"odometer_km" binding:"required,gte=0,lte=2000000"`
-	FuelLevel  *int    `json:"fuel_level" binding:"required,gte=0,lte=100"`
-	Notes      *string `json:"notes" binding:"omitempty,max=1000"`
-	LateDays   *int    `json:"late_days" binding:"omitempty,gte=0,lte=365"`
+	OdometerKM        *int    `json:"odometer_km" binding:"required,gte=0,lte=2000000"`
+	FuelLevel         *int    `json:"fuel_level" binding:"required,gte=0,lte=100"`
+	Notes             *string `json:"notes" binding:"omitempty,max=1000"`
+	LateDays          *int    `json:"late_days" binding:"omitempty,gte=0,lte=365"`
+	DriverOvertimeFee *int64  `json:"driver_overtime_fee" binding:"omitempty,gte=0,lte=100000000"`
 
 	DepositReturned *int64  `json:"deposit_returned" binding:"omitempty,gte=0,lte=100000000"`
 	DepositNote     *string `json:"deposit_note" binding:"omitempty,max=500"`
@@ -130,6 +131,9 @@ func (s *Service) Return(ctx context.Context, publicID string, adminID int64, in
 	}
 	if input.LateDays != nil {
 		params.LateDays = *input.LateDays
+	}
+	if input.DriverOvertimeFee != nil {
+		params.DriverOvertimeFee = *input.DriverOvertimeFee
 	}
 	result, err := s.repo.Return(ctx, publicID, adminID, params)
 	return result, mapAdminError(err)

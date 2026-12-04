@@ -42,9 +42,10 @@ type Car struct {
 	Transmission   string    `json:"transmission"`
 	Seats          int       `json:"seats"`
 	FuelType       string    `json:"fuel_type"`
-	DailyRate      int64     `json:"daily_rate"`
-	DriverDailyFee int64     `json:"driver_daily_fee"`
-	Description    *string   `json:"description"`
+	DailyRate           int64     `json:"daily_rate"`
+	DriverDailyFee      int64     `json:"driver_daily_fee"`
+	WithDriverDailyRate int64     `json:"with_driver_daily_rate"`
+	Description         *string   `json:"description"`
 	Status         string    `json:"status"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
@@ -117,9 +118,10 @@ type CarFields struct {
 	Transmission   *string
 	Seats          *int
 	FuelType       *string
-	DailyRate      *int64
-	DriverDailyFee *int64
-	Description    *string
+	DailyRate           *int64
+	DriverDailyFee      *int64
+	WithDriverDailyRate *int64
+	Description         *string
 	Status         *string
 }
 
@@ -145,7 +147,7 @@ type Repository struct {
 }
 
 const carColumns = `c.id, c.public_id::text, c.slug, c.plate_number, c.brand, c.model, c.year, c.category, c.transmission,
-	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee, c.description, c.status, c.created_at, c.updated_at`
+	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee, COALESCE(c.with_driver_daily_rate, c.daily_rate + c.driver_daily_fee), c.description, c.status, c.created_at, c.updated_at`
 
 const driverColumns = `d.id, d.public_id::text, d.full_name, d.phone, d.license_number, d.status, d.created_at, d.updated_at,
 	d.ktp_number, d.email, d.phone2, d.address, to_char(d.birth_date, 'YYYY-MM-DD'), d.license_class,
@@ -233,11 +235,13 @@ func (r *Repository) CreateCar(ctx context.Context, baseSlug string, fields CarF
 		var car Car
 		err := r.db.QueryRow(ctx,
 			`INSERT INTO cars AS c (slug, plate_number, brand, model, year, category, transmission, seats,
-			                        fuel_type, daily_rate, driver_daily_fee, description, status)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, 0), $12, COALESCE($13, 'active'))
+			                        fuel_type, daily_rate, driver_daily_fee, with_driver_daily_rate, description, status)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+			         CASE WHEN $14::bigint IS NOT NULL THEN GREATEST($14 - $10, 0) ELSE COALESCE($11, 0) END,
+			         COALESCE($14, $10 + COALESCE($11, 0)), $12, COALESCE($13, 'active'))
 			 RETURNING `+carColumns,
 			slug, fields.PlateNumber, fields.Brand, fields.Model, fields.Year, fields.Category, fields.Transmission,
-			fields.Seats, fields.FuelType, fields.DailyRate, fields.DriverDailyFee, fields.Description, fields.Status).
+			fields.Seats, fields.FuelType, fields.DailyRate, fields.DriverDailyFee, fields.Description, fields.Status, fields.WithDriverDailyRate).
 			Scan(carDests(&car)...)
 		if err == nil {
 			return car, nil
@@ -264,12 +268,14 @@ func (r *Repository) UpdateCar(ctx context.Context, publicID string, fields CarF
 		   plate_number = COALESCE($2, c.plate_number), brand = COALESCE($3, c.brand), model = COALESCE($4, c.model),
 		   year = COALESCE($5, c.year), category = COALESCE($6, c.category), transmission = COALESCE($7, c.transmission),
 		   seats = COALESCE($8, c.seats), fuel_type = COALESCE($9, c.fuel_type), daily_rate = COALESCE($10, c.daily_rate),
-		   driver_daily_fee = COALESCE($11, c.driver_daily_fee), description = COALESCE($12, c.description),
+		   driver_daily_fee = CASE WHEN $14::bigint IS NOT NULL THEN GREATEST($14 - COALESCE($10, c.daily_rate), 0) ELSE COALESCE($11, c.driver_daily_fee) END,
+		   with_driver_daily_rate = COALESCE($14, CASE WHEN $10::bigint IS NOT NULL OR $11::bigint IS NOT NULL THEN COALESCE($10, c.daily_rate) + COALESCE($11, c.driver_daily_fee) ELSE c.with_driver_daily_rate END),
+		   description = COALESCE($12, c.description),
 		   status = COALESCE($13, c.status)
 		 WHERE c.public_id = $1
 		 RETURNING `+carColumns,
 		publicID, fields.PlateNumber, fields.Brand, fields.Model, fields.Year, fields.Category, fields.Transmission,
-		fields.Seats, fields.FuelType, fields.DailyRate, fields.DriverDailyFee, fields.Description, fields.Status).
+		fields.Seats, fields.FuelType, fields.DailyRate, fields.DriverDailyFee, fields.Description, fields.Status, fields.WithDriverDailyRate).
 		Scan(carDests(&car)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Car{}, ErrNotFound
@@ -520,7 +526,7 @@ func scanBlock(row pgx.Row) (Block, error) {
 
 func carDests(car *Car) []any {
 	return []any{&car.ID, &car.PublicID, &car.Slug, &car.PlateNumber, &car.Brand, &car.Model, &car.Year, &car.Category,
-		&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
+		&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee, &car.WithDriverDailyRate,
 		&car.Description, &car.Status, &car.CreatedAt, &car.UpdatedAt}
 }
 

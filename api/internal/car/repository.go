@@ -23,10 +23,11 @@ type Summary struct {
 	Category       string           `json:"category"`
 	Transmission   string           `json:"transmission"`
 	Seats          int              `json:"seats"`
-	FuelType       string           `json:"fuel_type"`
-	DailyRate      int64            `json:"daily_rate"`
-	DriverDailyFee int64            `json:"driver_daily_fee"`
-	ThumbnailURL   *string          `json:"thumbnail_url"`
+	FuelType            string           `json:"fuel_type"`
+	DailyRate           int64            `json:"daily_rate"`
+	DriverDailyFee      int64            `json:"driver_daily_fee"`
+	WithDriverDailyRate int64            `json:"with_driver_daily_rate"`
+	ThumbnailURL        *string          `json:"thumbnail_url"`
 	Promotion      *promotion.Brief `json:"promotion"`
 }
 
@@ -67,7 +68,7 @@ type Repository struct {
 }
 
 const summaryColumns = `c.id, c.public_id::text, c.slug, c.brand, c.model, c.year, c.category, c.transmission,
-	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee,
+	c.seats, c.fuel_type, c.daily_rate, c.driver_daily_fee, COALESCE(c.with_driver_daily_rate, c.daily_rate + c.driver_daily_fee),
 	(SELECT p.url FROM car_photos p WHERE p.car_id = c.id ORDER BY p.position, p.id LIMIT 1),
 	(SELECT row_to_json(x) FROM (
 	    SELECT p.name, p.code, p.discount_type, p.discount_value, p.ends_at, p.min_days, p.flash_sale, ` + promotion.LeftNow + ` AS "left"
@@ -136,7 +137,7 @@ func (r *Repository) List(ctx context.Context, filter ListFilter) ([]Summary, in
 	for rows.Next() {
 		var car Summary
 		if err := rows.Scan(&car.ID, &car.PublicID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
-			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
+			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee, &car.WithDriverDailyRate,
 			&car.ThumbnailURL, &car.Promotion, &total); err != nil {
 			return nil, 0, err
 		}
@@ -157,7 +158,7 @@ func (r *Repository) FindBySlug(ctx context.Context, slug string) (Detail, error
 		`SELECT `+summaryColumns+`, c.description
 		 FROM cars c WHERE c.slug = $1 AND c.status = 'active'`, slug).
 		Scan(&car.ID, &car.PublicID, &car.Slug, &car.Brand, &car.Model, &car.Year, &car.Category,
-			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee,
+			&car.Transmission, &car.Seats, &car.FuelType, &car.DailyRate, &car.DriverDailyFee, &car.WithDriverDailyRate,
 			&car.ThumbnailURL, &car.Promotion, &car.Description)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound

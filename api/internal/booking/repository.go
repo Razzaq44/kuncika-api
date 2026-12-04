@@ -180,10 +180,10 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 		}
 	}
 
-	var carID, dailyRate, driverFee int64
+	var carID, dailyRate, driverFee, withDriverRate int64
 	err = tx.QueryRow(ctx,
-		`SELECT id, daily_rate, driver_daily_fee FROM cars WHERE public_id = $1 AND status = 'active' FOR UPDATE`,
-		params.CarPublicID).Scan(&carID, &dailyRate, &driverFee)
+		`SELECT id, daily_rate, driver_daily_fee, COALESCE(with_driver_daily_rate, daily_rate + driver_daily_fee) FROM cars WHERE public_id = $1 AND status = 'active' FOR UPDATE`,
+		params.CarPublicID).Scan(&carID, &dailyRate, &driverFee, &withDriverRate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, false, ErrNotFound
 	}
@@ -221,7 +221,12 @@ func (r *Repository) Create(ctx context.Context, params CreateParams) (Booking, 
 			return Booking{}, false, err
 		}
 		driverID = &id
-		chargedDriverFee = driverFee
+		if withDriverRate >= dailyRate {
+			chargedDriverFee = withDriverRate - dailyRate
+		} else {
+			dailyRate = withDriverRate
+			chargedDriverFee = 0
+		}
 	}
 
 	if _, err := tx.Exec(ctx, expireStaleHolds, carID, driverID); err != nil {

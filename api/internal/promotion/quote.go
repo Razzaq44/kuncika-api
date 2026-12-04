@@ -56,8 +56,8 @@ func (s *Service) Quote(ctx context.Context, slug string, query QuoteQuery) (Quo
 		return Quote{}, platform.InvalidRequest(gin.H{"end_date": "must be after start_date"})
 	}
 
-	var carID, dailyRate, driverFee int64
-	err := s.db.QueryRow(ctx, `SELECT id, daily_rate, driver_daily_fee FROM cars WHERE slug = $1 AND status = 'active'`, slug).Scan(&carID, &dailyRate, &driverFee)
+	var carID, dailyRate, driverFee, withDriverRate int64
+	err := s.db.QueryRow(ctx, `SELECT id, daily_rate, driver_daily_fee, COALESCE(with_driver_daily_rate, daily_rate + driver_daily_fee) FROM cars WHERE slug = $1 AND status = 'active'`, slug).Scan(&carID, &dailyRate, &driverFee, &withDriverRate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Quote{}, platform.ErrNotFound
 	}
@@ -65,6 +65,11 @@ func (s *Service) Quote(ctx context.Context, slug string, query QuoteQuery) (Quo
 		return Quote{}, err
 	}
 	if query.RentalType != "with_driver" {
+		driverFee = 0
+	} else if withDriverRate >= dailyRate {
+		driverFee = withDriverRate - dailyRate
+	} else {
+		dailyRate = withDriverRate
 		driverFee = 0
 	}
 

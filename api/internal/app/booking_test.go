@@ -378,3 +378,50 @@ func TestBookingRoutesRequireCustomerPermission(t *testing.T) {
 		expectStatus(t, call(t, "GET", detailPath, customer, nil), 200)
 	})
 }
+
+func TestBookingWithDriverLowerDailyRate(t *testing.T) {
+	reset(t)
+	_, admin := newUser(t, "admin@example.com", "admin")
+	_, customer := newUser(t, "sari@example.com", "customer")
+	_ = newDriver(t, "Andi")
+
+	created := call(t, "POST", "/admin/cars", admin, map[string]any{
+		"plate_number":           "B 2026 TRV",
+		"brand":                  "Toyota",
+		"model":                  "Avanza",
+		"year":                   2024,
+		"category":               "mpv",
+		"transmission":           "automatic",
+		"seats":                  7,
+		"fuel_type":              "petrol",
+		"daily_rate":             300000,
+		"with_driver_daily_rate": 250000,
+		"status":                 "active",
+	})
+	expectStatus(t, created, 201)
+	carPublicID := created.str("data", "id")
+	slug := created.str("data", "slug")
+
+	detail := call(t, "GET", "/cars/"+slug, "", nil)
+	expectStatus(t, detail, 200)
+	eq(t, detail.num("data", "daily_rate"), 300000, "public daily_rate")
+	eq(t, detail.num("data", "with_driver_daily_rate"), 250000, "public with_driver_daily_rate")
+
+	quote := call(t, "GET", quotePath(slug, 10, 12, "&rental_type=with_driver"), "", nil)
+	expectStatus(t, quote, 200)
+	eq(t, quote.num("data", "daily_rate"), 250000, "quote daily_rate")
+	eq(t, quote.num("data", "driver_daily_fee"), 0, "quote driver_daily_fee")
+	eq(t, quote.num("data", "subtotal_amount"), 500000, "quote subtotal")
+	eq(t, quote.num("data", "total_amount"), 500000, "quote total")
+
+	booked := call(t, "POST", "/bookings", customer, map[string]any{
+		"car_id":      carPublicID,
+		"rental_type": "with_driver",
+		"start_date":  day(10),
+		"end_date":    day(12),
+	})
+	expectStatus(t, booked, 201)
+	eq(t, booked.num("data", "daily_rate"), 250000, "booking daily_rate")
+	eq(t, booked.num("data", "driver_daily_fee"), 0, "booking driver_daily_fee")
+	eq(t, booked.num("data", "total_amount"), 500000, "booking total_amount")
+}

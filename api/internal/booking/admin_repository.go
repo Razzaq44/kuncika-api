@@ -75,8 +75,9 @@ type AdminEvent struct {
 
 type AdminDetail struct {
 	Booking
-	LateFee      int64          `json:"late_fee"`
-	CancelReason *string        `json:"cancel_reason"`
+	LateFee           int64          `json:"late_fee"`
+	DriverOvertimeFee int64          `json:"driver_overtime_fee"`
+	CancelReason      *string        `json:"cancel_reason"`
 	CancelledBy  *string        `json:"cancelled_by"`
 	CancelledAt  *time.Time     `json:"cancelled_at"`
 	NeedsReview  bool           `json:"needs_review"`
@@ -103,10 +104,11 @@ type AdminListFilter struct {
 }
 
 type HandoverParams struct {
-	OdometerKM int
-	FuelLevel  int
-	Notes      *string
-	LateDays   int
+	OdometerKM        int
+	FuelLevel         int
+	Notes             *string
+	LateDays          int
+	DriverOvertimeFee int64
 
 	DepositAmount *int64
 	DepositNote   *string
@@ -114,7 +116,8 @@ type HandoverParams struct {
 
 type ReturnResult struct {
 	Booking
-	LateFee int64 `json:"late_fee"`
+	LateFee           int64 `json:"late_fee"`
+	DriverOvertimeFee int64 `json:"driver_overtime_fee"`
 }
 
 type AdminCancelParams struct {
@@ -197,12 +200,12 @@ func (r *Repository) AdminFind(ctx context.Context, publicID string) (AdminDetai
 	var detail AdminDetail
 	var driver DriverFull
 	var driverID, driverName, driverPhone *string
-	dests := append(row.dests(), &detail.LateFee, &detail.CancelReason, &detail.CancelledBy, &detail.CancelledAt,
+	dests := append(row.dests(), &detail.LateFee, &detail.DriverOvertimeFee, &detail.CancelReason, &detail.CancelledBy, &detail.CancelledAt,
 		&detail.NeedsReview, &detail.PickupNote, &detail.Car.Slug, &detail.Car.Brand, &detail.Car.Model, &detail.Car.ThumbnailURL,
 		&detail.Customer.ID, &detail.Customer.FullName, &detail.Customer.Email, &detail.Customer.Phone,
 		&driverID, &driverName, &driverPhone, &detail.Member)
 	err := r.db.QueryRow(ctx,
-		`SELECT `+bookingColumns+`, b.late_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`, b.pickup_note_path IS NOT NULL,
+		`SELECT `+bookingColumns+`, b.late_fee, b.driver_overtime_fee, b.cancel_reason, (SELECT public_id::text FROM users WHERE id = b.cancelled_by), b.cancelled_at, `+needsReviewCondition+`, b.pickup_note_path IS NOT NULL,
 		        c.slug, c.brand, c.model, `+carThumbnail+`, u.public_id::text, u.full_name, u.email, u.phone, d.public_id::text, d.full_name, d.phone,
 		        EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = b.user_id AND m.status = 'active')
 		 FROM bookings b
@@ -314,7 +317,7 @@ func (r *Repository) Return(ctx context.Context, publicID string, adminID int64,
 	if err := insertHandover(ctx, tx, id, "return", adminID, params); err != nil {
 		return ReturnResult{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE bookings SET late_fee = $2 WHERE id = $1`, id, lateFee); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET late_fee = $2, driver_overtime_fee = $3 WHERE id = $1`, id, lateFee, params.DriverOvertimeFee); err != nil {
 		return ReturnResult{}, err
 	}
 	if err := changeStatus(ctx, tx, id, "picked_up", "returned", adminID, nil); err != nil {
@@ -324,7 +327,7 @@ func (r *Repository) Return(ctx context.Context, publicID string, adminID int64,
 	if err != nil {
 		return ReturnResult{}, err
 	}
-	return ReturnResult{Booking: updated, LateFee: lateFee}, tx.Commit(ctx)
+	return ReturnResult{Booking: updated, LateFee: lateFee, DriverOvertimeFee: params.DriverOvertimeFee}, tx.Commit(ctx)
 }
 
 func (r *Repository) Complete(ctx context.Context, publicID string, adminID int64) (Booking, error) {
