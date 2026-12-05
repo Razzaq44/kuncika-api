@@ -307,12 +307,16 @@ type SalesDetails struct {
 }
 
 type DriverReportRow struct {
-	DriverID string `json:"driver_id"`
-	FullName string `json:"full_name"`
-	Phone    string `json:"phone"`
-	Trips    int    `json:"trips"`
-	Days     int    `json:"days"`
-	Revenue  int64  `json:"revenue"`
+	DriverID    string `json:"driver_id"`
+	FullName    string `json:"full_name"`
+	Phone       string `json:"phone"`
+	Trips       int    `json:"trips"`
+	Days        int    `json:"days"`
+	Revenue     int64  `json:"revenue"`
+	DailyWage   int64  `json:"daily_wage"`
+	BaseWage    int64  `json:"base_wage"`
+	OvertimeFee int64  `json:"overtime_fee"`
+	TotalPay    int64  `json:"total_pay"`
 }
 
 type DepositReportItem struct {
@@ -405,12 +409,18 @@ func (r *Repository) Operations(ctx context.Context, from, to time.Time) (Operat
 	}
 
 	driverRows, err := r.db.Query(ctx,
-		`SELECT d.public_id::text, d.full_name, d.phone,
-		        count(*)::int, COALESCE(sum(b.days), 0)::int, COALESCE(sum(b.total_amount + b.late_fee), 0)::bigint
+		`WITH default_wage AS (
+		     SELECT COALESCE((SELECT NULLIF(value, '')::bigint FROM settings WHERE key = 'driver.daily_wage'), 0) AS amount
+		 )
+		 SELECT d.public_id::text, d.full_name, d.phone,
+		        count(*)::int, COALESCE(sum(b.days), 0)::int, COALESCE(sum(b.total_amount + b.late_fee), 0)::bigint,
+		        COALESCE(d.daily_wage, (SELECT amount FROM default_wage))::bigint AS wage,
+		        (COALESCE(sum(b.days), 0) * COALESCE(d.daily_wage, (SELECT amount FROM default_wage)))::bigint AS base_wage,
+		        COALESCE(sum(b.driver_overtime_fee), 0)::bigint AS overtime_fee
 		 FROM bookings b
 		 JOIN drivers d ON d.id = b.driver_id
 		 WHERE `+countedBookings+` AND b.driver_id IS NOT NULL
-		 GROUP BY d.id, d.public_id, d.full_name, d.phone
+		 GROUP BY d.id, d.public_id, d.full_name, d.phone, d.daily_wage
 		 ORDER BY count(*) DESC, sum(b.total_amount + b.late_fee) DESC`, from, to)
 	if err != nil {
 		return OperationsReport{}, err
@@ -418,9 +428,10 @@ func (r *Repository) Operations(ctx context.Context, from, to time.Time) (Operat
 	defer driverRows.Close()
 	for driverRows.Next() {
 		var row DriverReportRow
-		if err := driverRows.Scan(&row.DriverID, &row.FullName, &row.Phone, &row.Trips, &row.Days, &row.Revenue); err != nil {
+		if err := driverRows.Scan(&row.DriverID, &row.FullName, &row.Phone, &row.Trips, &row.Days, &row.Revenue, &row.DailyWage, &row.BaseWage, &row.OvertimeFee); err != nil {
 			return OperationsReport{}, err
 		}
+		row.TotalPay = row.BaseWage + row.OvertimeFee
 		out.Drivers = append(out.Drivers, row)
 	}
 	if err := driverRows.Err(); err != nil {

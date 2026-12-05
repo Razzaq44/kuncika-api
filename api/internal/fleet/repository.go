@@ -84,6 +84,7 @@ type Driver struct {
 	HasLicensePhoto  bool      `json:"has_license_photo"`
 	HasKtpPhoto      bool      `json:"has_ktp_photo"`
 	Complete         bool      `json:"complete"`
+	DailyWage        *int64    `json:"daily_wage"`
 }
 
 type Block struct {
@@ -140,6 +141,7 @@ type DriverFields struct {
 	EmergencyName    *string
 	EmergencyPhone   *string
 	Notes            *string
+	DailyWage        *int64
 }
 
 type Repository struct {
@@ -152,7 +154,7 @@ const carColumns = `c.id, c.public_id::text, c.slug, c.plate_number, c.brand, c.
 const driverColumns = `d.id, d.public_id::text, d.full_name, d.phone, d.license_number, d.status, d.created_at, d.updated_at,
 	d.ktp_number, d.email, d.phone2, d.address, to_char(d.birth_date, 'YYYY-MM-DD'), d.license_class,
 	to_char(d.license_expires_on, 'YYYY-MM-DD'), d.emergency_name, d.emergency_phone, d.notes,
-	d.license_photo_path IS NOT NULL, d.ktp_photo_path IS NOT NULL, d.complete`
+	d.license_photo_path IS NOT NULL, d.ktp_photo_path IS NOT NULL, d.complete, d.daily_wage`
 
 const expireStaleHolds = `WITH expired AS (
 		UPDATE bookings SET status = 'expired'
@@ -535,7 +537,7 @@ func driverDests(driver *Driver) []any {
 		&driver.Status, &driver.CreatedAt, &driver.UpdatedAt,
 		&driver.KtpNumber, &driver.Email, &driver.Phone2, &driver.Address, &driver.BirthDate, &driver.LicenseClass,
 		&driver.LicenseExpiresOn, &driver.EmergencyName, &driver.EmergencyPhone, &driver.Notes,
-		&driver.HasLicensePhoto, &driver.HasKtpPhoto, &driver.Complete}
+		&driver.HasLicensePhoto, &driver.HasKtpPhoto, &driver.Complete, &driver.DailyWage}
 }
 
 func mapLicenseError(err error) error {
@@ -626,6 +628,11 @@ func driverSet(fields DriverFields, firstArg int) assignments {
 	add("emergency_name", fields.EmergencyName, "")
 	add("emergency_phone", fields.EmergencyPhone, "")
 	add("notes", fields.Notes, "")
+	if fields.DailyWage != nil {
+		set.columns = append(set.columns, "daily_wage")
+		set.args = append(set.args, *fields.DailyWage)
+		set.values = append(set.values, fmt.Sprintf("$%d", firstArg+len(set.args)-1))
+	}
 	return set
 }
 

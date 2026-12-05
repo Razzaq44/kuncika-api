@@ -20,6 +20,7 @@ const (
 	KeyCommissionRateBps    = "commission.rate_bps"
 	KeyCommissionFlatFee    = "commission.flat_fee"
 	KeyCommissionDueDays    = "commission.due_days"
+	KeyDriverDailyWage      = "driver.daily_wage"
 	KeyEmailFooter          = "email.footer"
 	KeyMemberDeposit        = "booking.member_deposit"
 	KeyPartnerName          = "general.partner_name"
@@ -69,6 +70,7 @@ var definitions = []Definition{
 	integer(KeyCommissionRateBps, 0, 0, 10000, "Platform commission on each payment received, in basis points (100 = 1%)"),
 	integer(KeyCommissionFlatFee, 0, 0, 1000000000, "Flat platform commission added to each payment received, in rupiah; the commission never exceeds the payment"),
 	integer(KeyCommissionDueDays, 14, 0, 365, "Days after a commission statement is issued that it falls due; 0 means due on the day it is issued"),
+	integer(KeyDriverDailyWage, 0, 0, 10000000, "Default daily wage in rupiah paid to a driver per rental day when the driver has no custom rate"),
 	text(KeyEmailFooter, "", 200, `^[^\x00-\x1f\x7f]*$`, "One line added at the end of every email the API sends, such as the partner's name and address; empty adds nothing"),
 	text(KeyPartnerName, "", 100, `^[^\x00-\x1f\x7f]*$`, "The name of the rental business, shown to customers; empty shows the product name"),
 	text(KeyPartnerAddress, "", 200, `^[^\x00-\x1f\x7f]*$`, "The business address, in one line; empty shows none"),

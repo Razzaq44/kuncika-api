@@ -87,6 +87,7 @@ type CreateDriverInput struct {
 	EmergencyName    *string `json:"emergency_name" binding:"omitempty,max=100"`
 	EmergencyPhone   *string `json:"emergency_phone" binding:"omitempty,max=20"`
 	Notes            *string `json:"notes" binding:"omitempty,max=1000"`
+	DailyWage        *int64  `json:"daily_wage" binding:"omitempty,gte=0,lte=10000000"`
 }
 
 type UpdateDriverInput struct {
@@ -104,6 +105,7 @@ type UpdateDriverInput struct {
 	EmergencyName    *string `json:"emergency_name" binding:"omitempty,max=100"`
 	EmergencyPhone   *string `json:"emergency_phone" binding:"omitempty,max=20"`
 	Notes            *string `json:"notes" binding:"omitempty,max=1000"`
+	DailyWage        *int64  `json:"daily_wage" binding:"omitempty,gte=0,lte=10000000"`
 }
 
 type BlockInput struct {
@@ -220,7 +222,7 @@ func (s *Service) CreateDriver(ctx context.Context, input CreateDriverInput) (Dr
 		KtpNumber: blankToNil(input.KtpNumber), Email: blankToNil(input.Email), Phone2: blankToNil(input.Phone2),
 		Address: blankToNil(input.Address), BirthDate: blankToNil(input.BirthDate), LicenseClass: blankToNil(input.LicenseClass),
 		LicenseExpiresOn: blankToNil(input.LicenseExpiresOn), EmergencyName: blankToNil(input.EmergencyName),
-		EmergencyPhone: blankToNil(input.EmergencyPhone), Notes: blankToNil(input.Notes),
+		EmergencyPhone: blankToNil(input.EmergencyPhone), Notes: blankToNil(input.Notes), DailyWage: input.DailyWage,
 	}
 	if err := validateDriverFields(fields, time.Now()); err != nil {
 		return Driver{}, err
@@ -235,7 +237,7 @@ func (s *Service) UpdateDriver(ctx context.Context, id string, input UpdateDrive
 		KtpNumber: trimmed(input.KtpNumber), Email: trimmed(input.Email), Phone2: trimmed(input.Phone2),
 		Address: trimmed(input.Address), BirthDate: trimmed(input.BirthDate), LicenseClass: trimmed(input.LicenseClass),
 		LicenseExpiresOn: trimmed(input.LicenseExpiresOn), EmergencyName: trimmed(input.EmergencyName),
-		EmergencyPhone: trimmed(input.EmergencyPhone), Notes: trimmed(input.Notes),
+		EmergencyPhone: trimmed(input.EmergencyPhone), Notes: trimmed(input.Notes), DailyWage: input.DailyWage,
 	}
 	if input.LicenseNumber != nil {
 		license := normalizeLicense(*input.LicenseNumber)
