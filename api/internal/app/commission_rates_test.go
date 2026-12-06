@@ -114,6 +114,7 @@ func TestAMethodWithoutARateFollowsTheSetting(t *testing.T) {
 func TestAStatementCarriesTheMdrAndWhatThePartnerKeeps(t *testing.T) {
 	reset(t)
 	_, superadmin := newSuperadmin(t)
+	setCommission(t, superadmin, 0, 0)
 	expectStatus(t, putRates(t, superadmin, []map[string]any{{"payment_type": "bank_transfer", "mdr_bps": 200, "commission_bps": 1000}}), 200)
 	p := newPayable(t, 5)
 	expectStatus(t, p.notify(t, "settlement", "accept"), 200)
