@@ -281,3 +281,53 @@ func TestPasswordHashCost(t *testing.T) {
 		expectStatus(t, call(t, "POST", "/auth/login", "", map[string]any{"email": "six@example.com", "password": testPass}), 200)
 	})
 }
+
+func TestAdminStaffEndpoints(t *testing.T) {
+	reset(t)
+	_, superToken := newSuperadmin(t)
+	_, adminToken := newUser(t, "admin@example.com", "admin")
+	_, customerToken := newUser(t, "cust@example.com", "customer")
+
+	t.Run("requires superadmin permission", func(t *testing.T) {
+		expectStatus(t, call(t, "GET", "/admin/staff", "", nil), 401)
+		expectStatus(t, call(t, "GET", "/admin/staff", customerToken, nil), 403)
+		expectStatus(t, call(t, "GET", "/admin/staff", adminToken, nil), 403)
+		expectStatus(t, call(t, "POST", "/admin/staff", adminToken, map[string]any{
+			"email": "x@example.com", "password": testPass, "full_name": "X", "role": "admin",
+		}), 403)
+	})
+
+	t.Run("creates and lists staff accounts", func(t *testing.T) {
+		created := call(t, "POST", "/admin/staff", superToken, map[string]any{
+			"email":     "mgr@example.com",
+			"password":  testPass,
+			"full_name": "Manager User",
+			"role":      "management",
+		})
+		expectStatus(t, created, 201)
+		eq(t, created.str("data", "email"), "mgr@example.com", "email")
+		eq(t, created.str("data", "role"), "management", "role")
+
+		dup := call(t, "POST", "/admin/staff", superToken, map[string]any{
+			"email":     "mgr@example.com",
+			"password":  testPass,
+			"full_name": "Manager Dup",
+			"role":      "admin",
+		})
+		expectStatus(t, dup, 409)
+
+		badRole := call(t, "POST", "/admin/staff", superToken, map[string]any{
+			"email":     "bad@example.com",
+			"password":  testPass,
+			"full_name": "Bad Role",
+			"role":      "customer",
+		})
+		expectStatus(t, badRole, 400)
+
+		list := call(t, "GET", "/admin/staff", superToken, nil)
+		expectStatus(t, list, 200)
+		if list.length("data") < 3 {
+			t.Fatalf("expected at least 3 staff accounts, got %d", list.length("data"))
+		}
+	})
+}

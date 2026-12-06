@@ -213,3 +213,22 @@ func (r *Repository) ResolveUser(ctx context.Context, publicID string) (int64, s
 	}
 	return id, role, err
 }
+
+func (r *Repository) ListStaff(ctx context.Context) ([]User, error) {
+	rows, err := r.db.Query(ctx,
+		`SELECT `+userColumns+` FROM users WHERE role IN ('admin', 'management', 'superadmin') ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []User
+	for rows.Next() {
+		var user User
+		if err := rows.Scan(&user.ID, &user.PublicID, &user.Email, &user.FullName, &user.Phone, &user.Role, &user.EmailVerified, &user.PasswordHash); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}

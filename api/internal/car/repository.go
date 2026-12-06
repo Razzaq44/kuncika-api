@@ -14,21 +14,21 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Summary struct {
-	ID             int64            `json:"-"`
-	PublicID       string           `json:"id"`
-	Slug           string           `json:"slug"`
-	Brand          string           `json:"brand"`
-	Model          string           `json:"model"`
-	Year           int              `json:"year"`
-	Category       string           `json:"category"`
-	Transmission   string           `json:"transmission"`
-	Seats          int              `json:"seats"`
+	ID                  int64            `json:"-"`
+	PublicID            string           `json:"id"`
+	Slug                string           `json:"slug"`
+	Brand               string           `json:"brand"`
+	Model               string           `json:"model"`
+	Year                int              `json:"year"`
+	Category            string           `json:"category"`
+	Transmission        string           `json:"transmission"`
+	Seats               int              `json:"seats"`
 	FuelType            string           `json:"fuel_type"`
 	DailyRate           int64            `json:"daily_rate"`
 	DriverDailyFee      int64            `json:"driver_daily_fee"`
 	WithDriverDailyRate int64            `json:"with_driver_daily_rate"`
 	ThumbnailURL        *string          `json:"thumbnail_url"`
-	Promotion      *promotion.Brief `json:"promotion"`
+	Promotion           *promotion.Brief `json:"promotion"`
 }
 
 type Photo struct {

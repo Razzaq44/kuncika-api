@@ -78,18 +78,18 @@ type AdminDetail struct {
 	LateFee           int64          `json:"late_fee"`
 	DriverOvertimeFee int64          `json:"driver_overtime_fee"`
 	CancelReason      *string        `json:"cancel_reason"`
-	CancelledBy  *string        `json:"cancelled_by"`
-	CancelledAt  *time.Time     `json:"cancelled_at"`
-	NeedsReview  bool           `json:"needs_review"`
-	PickupNote   bool           `json:"pickup_note"`
-	Member       bool           `json:"member"`
-	DepositDue   int64          `json:"deposit_due"`
-	Car          CarBrief       `json:"car"`
-	Customer     CustomerBrief  `json:"customer"`
-	Driver       *DriverFull    `json:"driver"`
-	Payments     []AdminPayment `json:"payments"`
-	Handovers    []Handover     `json:"handovers"`
-	Events       []AdminEvent   `json:"events"`
+	CancelledBy       *string        `json:"cancelled_by"`
+	CancelledAt       *time.Time     `json:"cancelled_at"`
+	NeedsReview       bool           `json:"needs_review"`
+	PickupNote        bool           `json:"pickup_note"`
+	Member            bool           `json:"member"`
+	DepositDue        int64          `json:"deposit_due"`
+	Car               CarBrief       `json:"car"`
+	Customer          CustomerBrief  `json:"customer"`
+	Driver            *DriverFull    `json:"driver"`
+	Payments          []AdminPayment `json:"payments"`
+	Handovers         []Handover     `json:"handovers"`
+	Events            []AdminEvent   `json:"events"`
 }
 
 type AdminListFilter struct {
