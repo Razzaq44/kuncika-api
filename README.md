@@ -21,7 +21,7 @@ The full HTTP contract lives in [`api/docs/openapi.yaml`](api/docs/openapi.yaml)
 - **Promotions, Vouchers & Banners:** Automatic percentage/fixed promotions, flash sales with quota/end-time, voucher codes, car/category scoping, stackable `combinable` rules, and `16:5` storefront promo banners.
 - **Commission & Settlement:** Append-only `commission_entries` ledger (`accrual` & `reversal`) per payment method (`mdr_bps` + `commission_bps` + `flat_fee`), partner settlement statements (`issued`, `paid`, `void`, `overdue`), and entry-level payout tracking (`statement_id`, `statement_status`, `paid_at`, `payment_reference`).
 - **Reports & Settings:** Sales, daily/weekly/monthly revenue, fleet utilization, top cars, self-drive vs with-driver, and settlement reports; typed runtime settings registry and role-based permission management (`role_permissions`) with audit logs.
-- **Accounts & Security:** Registration, JWT + refresh tokens, email verification, password reset via SMTP, brute-force lockouts, idempotent booking retries (`Idempotency-Key`), and random UUID `public_id`s on all external resources.
+- **Accounts & Security:** Registration, JWT + refresh tokens, email verification, password reset via SMTP, brute-force lockouts, idempotent booking retries (`Idempotency-Key`), random UUID `public_id`s on all external resources, and superadmin staff account management (`GET`/`POST /api/v1/admin/staff`).
 
 ---
 
@@ -121,6 +121,11 @@ docker compose run --rm api createuser -email admin@example.com -name Admin -rol
 ---
 
 ## Operations & Deployment
+
+### Vercel Serverless
+
+- Serverless entrypoint in `api/api/index.go` with routing and cron jobs configured in `vercel.json`.
+- Set `DATABASE_URL` (PostgreSQL / Supabase), `JWT_SECRET`, `APP_URL`, `CORS_ALLOWED_ORIGINS`, `CRON_SECRET`, and Midtrans/Supabase/SMTP variables in Vercel Project Settings.
 
 ### Provisioning a Partner
 
