@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net"
 	"net/smtp"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -114,13 +115,18 @@ func (s *SMTPSender) Send(ctx context.Context, message Message) error {
 }
 
 func Dispatch(sender Sender, message Message) {
-	go func() {
+	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 		defer cancel()
 		if err := sender.Send(ctx, message); err != nil && !errors.Is(err, ErrNotConfigured) {
 			log.Printf("mailer: sending %q failed: %v", message.Subject, err)
 		}
-	}()
+	}
+	if os.Getenv("SYNC_MAILER") == "true" {
+		run()
+		return
+	}
+	go run()
 }
 
 func validateHeaderValue(value string) error {
