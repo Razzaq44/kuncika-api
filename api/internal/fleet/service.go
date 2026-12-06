@@ -37,35 +37,35 @@ type DriverListQuery struct {
 }
 
 type CreateCarInput struct {
-	PlateNumber    string  `json:"plate_number" binding:"required,max=15"`
-	Brand          string  `json:"brand" binding:"required,max=60"`
-	Model          string  `json:"model" binding:"required,max=60"`
-	Year           int     `json:"year" binding:"required,gte=1990,lte=2100"`
-	Category       string  `json:"category" binding:"required,oneof=city sedan suv mpv luxury"`
-	Transmission   string  `json:"transmission" binding:"required,oneof=manual automatic"`
-	Seats          int     `json:"seats" binding:"required,gt=0,lte=20"`
-	FuelType       string  `json:"fuel_type" binding:"required,oneof=petrol diesel electric hybrid"`
+	PlateNumber         string  `json:"plate_number" binding:"required,max=15"`
+	Brand               string  `json:"brand" binding:"required,max=60"`
+	Model               string  `json:"model" binding:"required,max=60"`
+	Year                int     `json:"year" binding:"required,gte=1990,lte=2100"`
+	Category            string  `json:"category" binding:"required,oneof=city sedan suv mpv luxury"`
+	Transmission        string  `json:"transmission" binding:"required,oneof=manual automatic"`
+	Seats               int     `json:"seats" binding:"required,gt=0,lte=20"`
+	FuelType            string  `json:"fuel_type" binding:"required,oneof=petrol diesel electric hybrid"`
 	DailyRate           *int64  `json:"daily_rate" binding:"required,gte=0,lte=100000000"`
 	DriverDailyFee      *int64  `json:"driver_daily_fee" binding:"omitempty,gte=0,lte=100000000"`
 	WithDriverDailyRate *int64  `json:"with_driver_daily_rate" binding:"omitempty,gte=0,lte=100000000"`
 	Description         *string `json:"description" binding:"omitempty,max=2000"`
-	Status         *string `json:"status" binding:"omitempty,oneof=active inactive"`
+	Status              *string `json:"status" binding:"omitempty,oneof=active inactive"`
 }
 
 type UpdateCarInput struct {
-	PlateNumber    *string `json:"plate_number" binding:"omitempty,min=1,max=15"`
-	Brand          *string `json:"brand" binding:"omitempty,min=1,max=60"`
-	Model          *string `json:"model" binding:"omitempty,min=1,max=60"`
-	Year           *int    `json:"year" binding:"omitempty,gte=1990,lte=2100"`
-	Category       *string `json:"category" binding:"omitempty,oneof=city sedan suv mpv luxury"`
-	Transmission   *string `json:"transmission" binding:"omitempty,oneof=manual automatic"`
-	Seats          *int    `json:"seats" binding:"omitempty,gt=0,lte=20"`
-	FuelType       *string `json:"fuel_type" binding:"omitempty,oneof=petrol diesel electric hybrid"`
+	PlateNumber         *string `json:"plate_number" binding:"omitempty,min=1,max=15"`
+	Brand               *string `json:"brand" binding:"omitempty,min=1,max=60"`
+	Model               *string `json:"model" binding:"omitempty,min=1,max=60"`
+	Year                *int    `json:"year" binding:"omitempty,gte=1990,lte=2100"`
+	Category            *string `json:"category" binding:"omitempty,oneof=city sedan suv mpv luxury"`
+	Transmission        *string `json:"transmission" binding:"omitempty,oneof=manual automatic"`
+	Seats               *int    `json:"seats" binding:"omitempty,gt=0,lte=20"`
+	FuelType            *string `json:"fuel_type" binding:"omitempty,oneof=petrol diesel electric hybrid"`
 	DailyRate           *int64  `json:"daily_rate" binding:"omitempty,gte=0,lte=100000000"`
 	DriverDailyFee      *int64  `json:"driver_daily_fee" binding:"omitempty,gte=0,lte=100000000"`
 	WithDriverDailyRate *int64  `json:"with_driver_daily_rate" binding:"omitempty,gte=0,lte=100000000"`
 	Description         *string `json:"description" binding:"omitempty,max=2000"`
-	Status         *string `json:"status" binding:"omitempty,oneof=active inactive"`
+	Status              *string `json:"status" binding:"omitempty,oneof=active inactive"`
 }
 
 type PhotoInput struct {

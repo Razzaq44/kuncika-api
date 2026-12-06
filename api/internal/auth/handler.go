@@ -39,6 +39,13 @@ type refreshInput struct {
 	RefreshToken string `json:"refresh_token" binding:"required"`
 }
 
+type createStaffInput struct {
+	Email    string `json:"email" binding:"required,email"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
+	FullName string `json:"full_name" binding:"required"`
+	Role     string `json:"role" binding:"required,oneof=admin management superadmin"`
+}
+
 func NewHandler(service *Service, failures *platform.FailureLimiter) *Handler {
 	return &Handler{service: service, failures: failures}
 }
@@ -55,6 +62,10 @@ func (h *Handler) RegisterRoutes(public, authed *gin.RouterGroup, publicLimit, u
 	authed.GET("/me", h.me)
 	authed.PATCH("/me", userLimit, h.updateProfile)
 	authed.POST("/me/password", userLimit, h.changePassword)
+
+	staff := authed.Group("/admin/staff", platform.Require(platform.LockedPermission))
+	staff.GET("", h.listStaff)
+	staff.POST("", userLimit, h.createStaff)
 }
 
 func (h *Handler) register(c *gin.Context) {
@@ -215,4 +226,40 @@ func (h *Handler) resendVerification(c *gin.Context) {
 		return
 	}
 	platform.OK(c, http.StatusAccepted, gin.H{"message": "If the email is not verified yet, a new link has been sent"})
+}
+
+func (h *Handler) listStaff(c *gin.Context) {
+	users, err := h.service.ListStaff(c.Request.Context())
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	items := make([]gin.H, 0, len(users))
+	for _, user := range users {
+		items = append(items, profileResponse(user))
+	}
+	platform.OK(c, http.StatusOK, items)
+}
+
+func (h *Handler) createStaff(c *gin.Context) {
+	var input createStaffInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		platform.Fail(c, platform.BindError(err))
+		return
+	}
+	input.FullName = strings.TrimSpace(input.FullName)
+	if input.FullName == "" {
+		platform.Fail(c, platform.InvalidRequest(gin.H{"full_name": "must not be blank"}))
+		return
+	}
+	user, err := h.service.CreateStaff(c.Request.Context(), strings.TrimSpace(input.Email), input.Password, input.FullName, input.Role)
+	if errors.Is(err, ErrEmailTaken) {
+		platform.Fail(c, errEmailTaken)
+		return
+	}
+	if err != nil {
+		platform.Fail(c, err)
+		return
+	}
+	platform.OK(c, http.StatusCreated, profileResponse(user))
 }

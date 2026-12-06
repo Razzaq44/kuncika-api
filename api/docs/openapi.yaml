@@ -1020,6 +1020,28 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /admin/staff:
+    get:
+      tags: [Permissions]
+      summary: Staff accounts, newest first
+      x-permission: permission.manage
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Staff accounts, content: {application/json: {schema: {$ref: '#/components/schemas/StaffListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Permissions]
+      summary: Create a staff account
+      x-permission: permission.manage
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateStaffRequest'}}}}
+      responses:
+        '201': {description: Created staff account, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/promotions:
     get:
       tags: [Promotions]
@@ -1275,6 +1297,30 @@ paths:
       parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
       responses:
         '200': {description: Always two rows, content: {application/json: {schema: {$ref: '#/components/schemas/RentalTypeResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/sales-details:
+    get:
+      tags: [Reports]
+      summary: Sales details
+      x-permission: report.revenue.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Sales details, content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/operations:
+    get:
+      tags: [Reports]
+      summary: Fleet and booking operations
+      x-permission: report.fleet.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Operations report, content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1775,6 +1821,15 @@ components:
         data: {type: object, required: [message], properties: {message: {type: string}}}
     UserResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/User'}}}
     ProfileResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Profile'}}}
+    StaffListResponse: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Profile'}}}}
+    CreateStaffRequest:
+      type: object
+      required: [email, password, full_name, role]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, minLength: 8, maxLength: 72}
+        full_name: {type: string, minLength: 1}
+        role: {type: string, enum: [admin, management, superadmin]}
     TokenPairResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TokenPair'}}}
     RegisterRequest:
       type: object
