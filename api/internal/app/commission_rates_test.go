@@ -135,4 +135,3 @@ func TestAStatementCarriesTheMdrAndWhatThePartnerKeeps(t *testing.T) {
 	expectStatus(t, lines, 200)
 	eq(t, lines.num("data", 0, "mdr_amount"), mdr, "the line carries the MDR")
 }
-

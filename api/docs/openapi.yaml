@@ -1300,6 +1300,30 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/sales-details:
+    get:
+      tags: [Reports]
+      summary: Sales details
+      x-permission: report.revenue.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Sales details, content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /reports/operations:
+    get:
+      tags: [Reports]
+      summary: Fleet and booking operations
+      x-permission: report.fleet.read
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/From'}, {$ref: '#/components/parameters/To'}]
+      responses:
+        '200': {description: Operations report, content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /settings:
     get:
       tags: [Settings]

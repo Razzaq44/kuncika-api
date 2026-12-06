@@ -31,24 +31,24 @@ func (c *BookingConflict) Error() string {
 }
 
 type Car struct {
-	ID             int64     `json:"-"`
-	PublicID       string    `json:"id"`
-	Slug           string    `json:"slug"`
-	PlateNumber    string    `json:"plate_number"`
-	Brand          string    `json:"brand"`
-	Model          string    `json:"model"`
-	Year           int       `json:"year"`
-	Category       string    `json:"category"`
-	Transmission   string    `json:"transmission"`
-	Seats          int       `json:"seats"`
-	FuelType       string    `json:"fuel_type"`
+	ID                  int64     `json:"-"`
+	PublicID            string    `json:"id"`
+	Slug                string    `json:"slug"`
+	PlateNumber         string    `json:"plate_number"`
+	Brand               string    `json:"brand"`
+	Model               string    `json:"model"`
+	Year                int       `json:"year"`
+	Category            string    `json:"category"`
+	Transmission        string    `json:"transmission"`
+	Seats               int       `json:"seats"`
+	FuelType            string    `json:"fuel_type"`
 	DailyRate           int64     `json:"daily_rate"`
 	DriverDailyFee      int64     `json:"driver_daily_fee"`
 	WithDriverDailyRate int64     `json:"with_driver_daily_rate"`
 	Description         *string   `json:"description"`
-	Status         string    `json:"status"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	Status              string    `json:"status"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type Photo struct {
@@ -111,19 +111,19 @@ type DriverFilter struct {
 }
 
 type CarFields struct {
-	PlateNumber    *string
-	Brand          *string
-	Model          *string
-	Year           *int
-	Category       *string
-	Transmission   *string
-	Seats          *int
-	FuelType       *string
+	PlateNumber         *string
+	Brand               *string
+	Model               *string
+	Year                *int
+	Category            *string
+	Transmission        *string
+	Seats               *int
+	FuelType            *string
 	DailyRate           *int64
 	DriverDailyFee      *int64
 	WithDriverDailyRate *int64
 	Description         *string
-	Status         *string
+	Status              *string
 }
 
 type DriverFields struct {
