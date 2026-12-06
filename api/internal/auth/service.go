@@ -315,3 +315,7 @@ func (s *Service) passwordCost() int {
 	}
 	return s.hashCost
 }
+
+func (s *Service) ListStaff(ctx context.Context) ([]User, error) {
+	return s.repo.ListStaff(ctx)
+}
