@@ -157,7 +157,7 @@ jobs:
 
           backup=$(ls "$dir"/backups/pre-upgrade-*.sql.gz | head -n 1)
           test "$(stat -c %a "$backup")" = 600
-          gzip -dc "$backup" | grep -q 'CREATE TABLE public.users'
+          grep -q 'CREATE TABLE public.users' <<<"$(gzip -dc "$backup")"
 
           token=$(curl -fsS -X POST "$base/api/v1/auth/login" -H 'Content-Type: application/json' \
             -d "{\"email\":\"owner@ci.test\",\"password\":\"$(password_of Superadmin)\"}" |
@@ -189,7 +189,7 @@ jobs:
           test "$(ls "$dir"/backups/backup-*.sql.gz | wc -l)" -eq 2
           newest=$(ls "$dir"/backups/backup-*.sql.gz | sort | tail -n 1)
           test "$(stat -c %a "$newest")" = 600
-          gzip -dc "$newest" | grep -q 'CREATE TABLE public.users'
+          grep -q 'CREATE TABLE public.users' <<<"$(gzip -dc "$newest")"
           bash scripts/backup.sh ci-partner --keep 1 --dest "$RUNNER_TEMP/offsite"
           test "$(ls "$RUNNER_TEMP/offsite" | wc -l)" -eq 1
           test "$(ls "$dir"/backups/pre-upgrade-*.sql.gz | wc -l)" -le 5
@@ -217,7 +217,7 @@ jobs:
           test "$(login_status owner@ci.test "$(password_of Superadmin)")" = 200
           curl -fsS "$base/healthz" > /dev/null
           safety=$(ls "$dir"/backups/pre-restore-*.sql.gz | head -n 1)
-          gzip -dc "$safety" | grep -q 'late@ci.test'
+          grep -q 'late@ci.test' <<<"$(gzip -dc "$safety")"
           echo "the restore went back in time and the safety copy kept the newer data"
       - name: remove the partner
         if: always()
