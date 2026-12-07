@@ -1,10 +1,10 @@
-# Kuncika Car-Rental API (`go-rent`)
+# Kuncika Car-Rental API (`kuncika-api`)
 
 Backend API for the **Kuncika** car-rental platform written in **Go** (**Gin** + **pgx** + **PostgreSQL**). One API serves three clients: customers, operations admins, and management/superadmin.
 
 > **Related repositories**
-> - **Customer Storefront:** [`go-rent-web`](https://github.com/Razzaq44/go-rent-web) (Next.js + TypeScript)
-> - **Back Office & Reports:** [`go-rent-admin`](https://github.com/Razzaq44/go-rent-admin) (Vite + React + TypeScript)
+> - **Customer Storefront:** [`kuncika`](https://github.com/Razzaq44/kuncika) (Next.js + TypeScript)
+> - **Back Office & Reports:** [`kuncika-admin`](https://github.com/Razzaq44/kuncika-admin) (Vite + React + TypeScript)
 
 The full HTTP contract lives in [`api/docs/openapi.yaml`](api/docs/openapi.yaml). A running server exposes:
 - **Interactive API Reference (Scalar):** `GET /docs` *(loads viewer script from jsDelivr)*
