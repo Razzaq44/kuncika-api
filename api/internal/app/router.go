@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"log"
+	"net/http"
+	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -62,6 +64,23 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	router.GET("/docs", func(c *gin.Context) {
 		c.Data(200, "text/html; charset=utf-8", docs.Page)
 	})
+	sweepHolds := func(c *gin.Context) {
+		secret := os.Getenv("CRON_SECRET")
+		if secret == "" || (c.GetHeader("X-Cron-Secret") != secret && c.GetHeader("Authorization") != "Bearer "+secret) {
+			c.Status(http.StatusUnauthorized)
+			return
+		}
+		svc := booking.NewService(booking.NewRepository(pool))
+		expired, err := svc.ExpireStaleHolds(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		_, _ = svc.PurgeIdempotencyKeys(c.Request.Context())
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "expired": expired})
+	}
+	router.GET("/internal/sweep-holds", sweepHolds)
+	router.POST("/internal/sweep-holds", sweepHolds)
 
 	public := router.Group("/api/v1")
 	authRepository := auth.NewRepository(pool)
