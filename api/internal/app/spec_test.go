@@ -258,3 +258,19 @@ func holdsAny(role, permissions string) bool {
 	}
 	return false
 }
+
+func TestSweepHoldsRoute(t *testing.T) {
+	reset(t)
+	t.Setenv("CRON_SECRET", "sweep-secret")
+
+	unauth := httptest.NewRequest("GET", "/internal/sweep-holds", nil)
+	unauthRec := httptest.NewRecorder()
+	testRouter.ServeHTTP(unauthRec, unauth)
+	eq(t, unauthRec.Code, 401, "missing cron secret")
+
+	okReq := httptest.NewRequest("GET", "/internal/sweep-holds", nil)
+	okReq.Header.Set("Authorization", "Bearer sweep-secret")
+	okRec := httptest.NewRecorder()
+	testRouter.ServeHTTP(okRec, okReq)
+	eq(t, okRec.Code, 200, "authorized sweep")
+}
