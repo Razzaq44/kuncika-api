@@ -12,6 +12,7 @@ import (
 
 	"go-rent/api/docs"
 	"go-rent/api/internal/access"
+	"go-rent/api/internal/audit"
 	"go-rent/api/internal/auth"
 	"go-rent/api/internal/booking"
 	"go-rent/api/internal/car"
@@ -47,6 +48,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 	router.HandleMethodNotAllowed = true
 	router.NoRoute(func(c *gin.Context) { platform.Fail(c, platform.ErrRouteNotFound) })
 	router.NoMethod(func(c *gin.Context) { platform.Fail(c, platform.ErrMethodNotAllowed) })
+	auditService := audit.NewService(pool)
 	router.Use(
 		platform.RequestID(),
 		platform.RequestLogger(gin.DefaultWriter),
@@ -54,6 +56,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 		platform.SecurityHeaders(),
 		platform.CORS(config.CORSAllowedOrigins),
 		platform.MaxBody(platform.MaxJSONBodyBytes),
+		auditService.Middleware(),
 	)
 	router.GET("/healthz", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "version": platform.Version})
@@ -77,6 +80,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 			return
 		}
 		_, _ = svc.PurgeIdempotencyKeys(c.Request.Context())
+		_, _, _ = auditService.PurgeExpired(c.Request.Context())
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "expired": expired})
 	}
 	router.GET("/internal/sweep-holds", sweepHolds)
@@ -108,6 +112,7 @@ func NewRouterWithMailer(pool *pgxpool.Pool, config platform.Config, sender mail
 		log.Printf("role permissions not loaded, the built-in defaults stay in force: %v", err)
 	}
 	access.NewHandler(accessService).RegisterRoutes(authed, writeLimit)
+	audit.NewHandler(auditService).RegisterRoutes(authed, writeLimit)
 	theme.NewHandler(theme.NewService(pool)).RegisterRoutes(public, authed, writeLimit)
 	settingsHandler := settings.NewHandler(settingsService)
 	settingsHandler.RegisterRoutes(authed, writeLimit)

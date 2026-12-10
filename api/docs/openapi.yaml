@@ -1042,6 +1042,46 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /admin/activity:
+    post:
+      tags: [Permissions]
+      summary: Record admin UI navigation or click activity
+      x-permission: booking.read|car.read|driver.read|member.read|promotion.manage|voucher.manage|commission.read|report.revenue.read|report.fleet.read|settings.manage|appearance.manage|permission.manage
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UIActivityRequest'}}}}
+      responses:
+        '204': {description: Recorded}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/api-logs:
+    get:
+      tags: [Permissions]
+      summary: Recent failed API request logs (3-day retention)
+      x-permission: permission.manage
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [4xx, 5xx]}}
+        - {name: page, in: query, schema: {type: integer, minimum: 1}}
+        - {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+      responses:
+        '200': {description: API logs, content: {application/json: {schema: {$ref: '#/components/schemas/APILogListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/activity-logs:
+    get:
+      tags: [Permissions]
+      summary: Staff activity and mutation diff logs (30-day retention)
+      x-permission: permission.manage
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: kind, in: query, schema: {type: string, enum: [mutation, ui]}}
+        - {name: page, in: query, schema: {type: integer, minimum: 1}}
+        - {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+      responses:
+        '200': {description: Activity logs, content: {application/json: {schema: {$ref: '#/components/schemas/ActivityLogListResponse'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /admin/promotions:
     get:
       tags: [Promotions]
@@ -1830,6 +1870,57 @@ components:
         password: {type: string, minLength: 8, maxLength: 72}
         full_name: {type: string, minLength: 1}
         role: {type: string, enum: [admin, management, superadmin]}
+    UIActivityRequest:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, maxLength: 80}
+        target_type: {type: string, maxLength: 40}
+        target_id: {type: string, maxLength: 120}
+        path: {type: string, maxLength: 200}
+        detail: {type: object, additionalProperties: true}
+    APILog:
+      type: object
+      required: [id, request_id, method, path, status, ip, error_code, error_message, duration_ms, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        request_id: {type: string}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer}
+        user_id: {type: integer, format: int64, nullable: true}
+        ip: {type: string}
+        error_code: {type: string}
+        error_message: {type: string}
+        duration_ms: {type: integer}
+        created_at: {type: string, format: date-time}
+    APILogListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/APILog'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+    ActivityLog:
+      type: object
+      required: [id, actor_email, actor_role, action, target_type, target_id, path, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        actor_id: {type: integer, format: int64, nullable: true}
+        actor_email: {type: string}
+        actor_role: {type: string}
+        action: {type: string}
+        target_type: {type: string}
+        target_id: {type: string}
+        before_data: {nullable: true}
+        after_data: {nullable: true}
+        path: {type: string}
+        created_at: {type: string, format: date-time}
+    ActivityLogListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/ActivityLog'}}
+        meta: {$ref: '#/components/schemas/Meta'}
     TokenPairResponse: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TokenPair'}}}
     RegisterRequest:
       type: object
