@@ -303,7 +303,7 @@ func (s *Service) settingsSnapshot(ctx context.Context) json.RawMessage {
 }
 
 func (s *Service) commissionRatesSnapshot(ctx context.Context) json.RawMessage {
-	rows, err := s.db.Query(ctx, `SELECT payment_type, mdr_bps, commission_bps FROM payment_method_rates ORDER BY payment_type`)
+	rows, err := s.db.Query(ctx, `SELECT payment_type, mdr_bps, commission_bps FROM commission_rates ORDER BY payment_type`)
 	if err != nil {
 		return nil
 	}
@@ -311,7 +311,8 @@ func (s *Service) commissionRatesSnapshot(ctx context.Context) json.RawMessage {
 	var items []map[string]any
 	for rows.Next() {
 		var paymentType string
-		var mdrBps, commBps int
+		var mdrBps int
+		var commBps *int
 		if err := rows.Scan(&paymentType, &mdrBps, &commBps); err == nil {
 			items = append(items, map[string]any{
 				"payment_type":   paymentType,
