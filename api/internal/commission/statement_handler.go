@@ -15,7 +15,7 @@ func (h *Handler) preview(c *gin.Context) {
 		return
 	}
 	preview, err := h.service.Preview(c.Request.Context(), query)
-	respond(c, http.StatusOK, preview, err)
+	platform.Respond(c, http.StatusOK, preview, err)
 }
 
 func (h *Handler) issue(c *gin.Context) {
@@ -25,7 +25,7 @@ func (h *Handler) issue(c *gin.Context) {
 		return
 	}
 	statement, err := h.service.Issue(c.Request.Context(), platform.CurrentUser(c).ID, input)
-	respond(c, http.StatusCreated, statement, err)
+	platform.Respond(c, http.StatusCreated, statement, err)
 }
 
 func (h *Handler) markPaid(c *gin.Context) {
@@ -34,11 +34,11 @@ func (h *Handler) markPaid(c *gin.Context) {
 		return
 	}
 	var input PaidInput
-	if c.Request.ContentLength != 0 && !bindOptional(c, &input) {
+	if c.Request.ContentLength != 0 && !platform.BindJSON(c, &input) {
 		return
 	}
 	statement, err := h.service.MarkPaid(c.Request.Context(), platform.CurrentUser(c).ID, id, input)
-	respond(c, http.StatusOK, statement, err)
+	platform.Respond(c, http.StatusOK, statement, err)
 }
 
 func (h *Handler) void(c *gin.Context) {
@@ -47,11 +47,11 @@ func (h *Handler) void(c *gin.Context) {
 		return
 	}
 	var input VoidInput
-	if c.Request.ContentLength != 0 && !bindOptional(c, &input) {
+	if c.Request.ContentLength != 0 && !platform.BindJSON(c, &input) {
 		return
 	}
 	statement, err := h.service.Void(c.Request.Context(), platform.CurrentUser(c).ID, id, input)
-	respond(c, http.StatusOK, statement, err)
+	platform.Respond(c, http.StatusOK, statement, err)
 }
 
 func (h *Handler) statement(c *gin.Context) {
@@ -60,7 +60,7 @@ func (h *Handler) statement(c *gin.Context) {
 		return
 	}
 	statement, err := h.service.Statement(c.Request.Context(), id)
-	respond(c, http.StatusOK, statement, err)
+	platform.Respond(c, http.StatusOK, statement, err)
 }
 
 func (h *Handler) statements(c *gin.Context) {
@@ -101,20 +101,4 @@ func statementID(c *gin.Context) (string, bool) {
 		platform.Fail(c, platform.ErrNotFound)
 	}
 	return id, ok
-}
-
-func bindOptional(c *gin.Context, target any) bool {
-	if err := c.ShouldBindJSON(target); err != nil {
-		platform.Fail(c, platform.BindError(err))
-		return false
-	}
-	return true
-}
-
-func respond(c *gin.Context, status int, data any, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	platform.OK(c, status, data)
 }

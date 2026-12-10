@@ -50,20 +50,20 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup) {
 
 func (h *Handler) listCars(c *gin.Context) {
 	var query CarListQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	cars, total, err := h.service.ListCars(c.Request.Context(), query)
-	respondPage(c, cars, query.Page, query.PerPage, total, err)
+	platform.RespondPage(c, cars, query.Page, query.PerPage, total, err)
 }
 
 func (h *Handler) createCar(c *gin.Context) {
 	var input CreateCarInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	car, err := h.service.CreateCar(c.Request.Context(), input)
-	respond(c, http.StatusCreated, car, err)
+	platform.Respond(c, http.StatusCreated, car, err)
 }
 
 func (h *Handler) getCar(c *gin.Context) {
@@ -72,7 +72,7 @@ func (h *Handler) getCar(c *gin.Context) {
 		return
 	}
 	detail, err := h.service.GetCar(c.Request.Context(), id)
-	respond(c, http.StatusOK, detail, err)
+	platform.Respond(c, http.StatusOK, detail, err)
 }
 
 func (h *Handler) updateCar(c *gin.Context) {
@@ -81,11 +81,11 @@ func (h *Handler) updateCar(c *gin.Context) {
 		return
 	}
 	var input UpdateCarInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	car, err := h.service.UpdateCar(c.Request.Context(), id, input)
-	respond(c, http.StatusOK, car, err)
+	platform.Respond(c, http.StatusOK, car, err)
 }
 
 func (h *Handler) addPhoto(c *gin.Context) {
@@ -98,11 +98,11 @@ func (h *Handler) addPhoto(c *gin.Context) {
 		return
 	}
 	var input PhotoInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	photo, err := h.service.AddPhoto(c.Request.Context(), id, input)
-	respond(c, http.StatusCreated, photo, err)
+	platform.Respond(c, http.StatusCreated, photo, err)
 }
 
 func (h *Handler) deletePhoto(c *gin.Context) {
@@ -110,11 +110,11 @@ func (h *Handler) deletePhoto(c *gin.Context) {
 	if !ok {
 		return
 	}
-	photoID, ok := pathID(c, "photo_id")
+	photoID, ok := platform.PathID(c, "photo_id")
 	if !ok {
 		return
 	}
-	respondEmpty(c, h.service.DeletePhoto(c.Request.Context(), carID, photoID))
+	platform.RespondEmpty(c, h.service.DeletePhoto(c.Request.Context(), carID, photoID))
 }
 
 func (h *Handler) listMaintenance(c *gin.Context) {
@@ -123,7 +123,7 @@ func (h *Handler) listMaintenance(c *gin.Context) {
 		return
 	}
 	blocks, err := h.service.ListMaintenance(c.Request.Context(), id)
-	respond(c, http.StatusOK, blocks, err)
+	platform.Respond(c, http.StatusOK, blocks, err)
 }
 
 func (h *Handler) createMaintenance(c *gin.Context) {
@@ -132,11 +132,11 @@ func (h *Handler) createMaintenance(c *gin.Context) {
 		return
 	}
 	var input BlockInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	block, err := h.service.CreateMaintenance(c.Request.Context(), id, input)
-	respond(c, http.StatusCreated, block, err)
+	platform.Respond(c, http.StatusCreated, block, err)
 }
 
 func (h *Handler) deleteMaintenance(c *gin.Context) {
@@ -144,125 +144,76 @@ func (h *Handler) deleteMaintenance(c *gin.Context) {
 	if !ok {
 		return
 	}
-	blockID, ok := pathID(c, "block_id")
+	blockID, ok := platform.PathID(c, "block_id")
 	if !ok {
 		return
 	}
-	respondEmpty(c, h.service.DeleteMaintenance(c.Request.Context(), carID, blockID))
+	platform.RespondEmpty(c, h.service.DeleteMaintenance(c.Request.Context(), carID, blockID))
 }
 
 func (h *Handler) listDrivers(c *gin.Context) {
 	var query DriverListQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	drivers, total, err := h.service.ListDrivers(c.Request.Context(), query)
-	respondPage(c, drivers, query.Page, query.PerPage, total, err)
+	platform.RespondPage(c, drivers, query.Page, query.PerPage, total, err)
 }
 
 func (h *Handler) createDriver(c *gin.Context) {
 	var input CreateDriverInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	driver, err := h.service.CreateDriver(c.Request.Context(), input)
-	respond(c, http.StatusCreated, driver, err)
+	platform.Respond(c, http.StatusCreated, driver, err)
 }
 
 func (h *Handler) updateDriver(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
 	var input UpdateDriverInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	driver, err := h.service.UpdateDriver(c.Request.Context(), id, input)
-	respond(c, http.StatusOK, driver, err)
+	platform.Respond(c, http.StatusOK, driver, err)
 }
 
 func (h *Handler) listDriverBlocks(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
 	blocks, err := h.service.ListDriverBlocks(c.Request.Context(), id)
-	respond(c, http.StatusOK, blocks, err)
+	platform.Respond(c, http.StatusOK, blocks, err)
 }
 
 func (h *Handler) createDriverBlock(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
 	var input BlockInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	block, err := h.service.CreateDriverBlock(c.Request.Context(), id, input)
-	respond(c, http.StatusCreated, block, err)
+	platform.Respond(c, http.StatusCreated, block, err)
 }
 
 func (h *Handler) deleteDriverBlock(c *gin.Context) {
-	driverID, ok := pathID(c, "id")
+	driverID, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
-	blockID, ok := pathID(c, "block_id")
+	blockID, ok := platform.PathID(c, "block_id")
 	if !ok {
 		return
 	}
-	respondEmpty(c, h.service.DeleteDriverBlock(c.Request.Context(), driverID, blockID))
-}
-
-func bindJSON(c *gin.Context, target any) bool {
-	if err := c.ShouldBindJSON(target); err != nil {
-		platform.Fail(c, platform.BindError(err))
-		return false
-	}
-	return true
-}
-
-func bindQuery(c *gin.Context, target any) bool {
-	if err := c.ShouldBindQuery(target); err != nil {
-		platform.Fail(c, platform.BindError(err))
-		return false
-	}
-	return true
-}
-
-func pathID(c *gin.Context, name string) (string, bool) {
-	id, ok := platform.ParsePublicID(c.Param(name))
-	if !ok {
-		platform.Fail(c, platform.ErrNotFound)
-		return "", false
-	}
-	return id, true
-}
-
-func respond(c *gin.Context, status int, data any, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	platform.OK(c, status, data)
-}
-
-func respondPage(c *gin.Context, data any, page, perPage, total int, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	platform.Page(c, data, page, perPage, total)
-}
-
-func respondEmpty(c *gin.Context, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
+	platform.RespondEmpty(c, h.service.DeleteDriverBlock(c.Request.Context(), driverID, blockID))
 }
 
 func (h *Handler) uploadPhoto(c *gin.Context, carID string) {
@@ -299,7 +250,7 @@ func (h *Handler) uploadPhoto(c *gin.Context, carID string) {
 	}
 
 	photo, err := h.service.UploadPhoto(c.Request.Context(), carID, data, position)
-	respond(c, http.StatusCreated, photo, err)
+	platform.Respond(c, http.StatusCreated, photo, err)
 }
 
 func (h *Handler) carPathID(c *gin.Context) (string, bool) {
@@ -320,7 +271,7 @@ type deleteCarsInput struct {
 
 func (h *Handler) deleteCars(c *gin.Context) {
 	var input deleteCarsInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	seen := map[string]bool{}
@@ -337,7 +288,7 @@ func (h *Handler) deleteCars(c *gin.Context) {
 		}
 	}
 	result, err := h.service.DeleteCars(c.Request.Context(), ids)
-	respond(c, http.StatusOK, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) deleteCar(c *gin.Context) {
@@ -353,17 +304,17 @@ func (h *Handler) deleteCar(c *gin.Context) {
 }
 
 func (h *Handler) getDriver(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
 	driver, err := h.service.GetDriver(c.Request.Context(), id)
-	respond(c, http.StatusOK, driver, err)
+	platform.Respond(c, http.StatusOK, driver, err)
 }
 
 func (h *Handler) deleteDrivers(c *gin.Context) {
 	var input deleteCarsInput
-	if !bindJSON(c, &input) {
+	if !platform.BindJSON(c, &input) {
 		return
 	}
 	seen := map[string]bool{}
@@ -380,19 +331,19 @@ func (h *Handler) deleteDrivers(c *gin.Context) {
 		}
 	}
 	result, err := h.service.DeleteDrivers(c.Request.Context(), ids)
-	respond(c, http.StatusOK, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) deleteDriver(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
-	respondEmpty(c, h.service.DeleteDriver(c.Request.Context(), id))
+	platform.RespondEmpty(c, h.service.DeleteDriver(c.Request.Context(), id))
 }
 
 func (h *Handler) putDriverDocument(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
@@ -417,11 +368,11 @@ func (h *Handler) putDriverDocument(c *gin.Context) {
 		return
 	}
 	driver, err := h.service.UploadDriverDocument(c.Request.Context(), id, c.Param("kind"), data)
-	respond(c, http.StatusOK, driver, err)
+	platform.Respond(c, http.StatusOK, driver, err)
 }
 
 func (h *Handler) getDriverDocument(c *gin.Context) {
-	id, ok := pathID(c, "id")
+	id, ok := platform.PathID(c, "id")
 	if !ok {
 		return
 	}
