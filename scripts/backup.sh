@@ -107,21 +107,28 @@ if ! docker compose --project-directory "$dir" exec -T db pg_dump -U rentcar -d 
 fi
 mv "$partial" "$final"
 
+size="$(gzip -dc "$final" | wc -c | tr -d ' ')"
+
 prune() {
-	local from="$1" family="$2" count="$3"
+	local from="$1" family="$2" count="$3" keep_name="${4:-}"
+	local limit="$count"
+	if [[ -n $keep_name && -f $from/$keep_name ]]; then
+		limit=$((count - 1))
+	fi
 	ls -1 "$from" 2>/dev/null |
 		grep -E "^$family-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?\.sql\.gz\$" |
-		sort -r | tail -n +"$((count + 1))" |
+		grep -vxF "$keep_name" |
+		sort -r | tail -n +"$((limit + 1))" |
 		while IFS= read -r old; do rm -f "$from/$old"; done || true
 }
 
-prune "$folder" "$label" "$keep"
+final_name="$(basename "$final")"
+prune "$folder" "$label" "$keep" "$final_name"
 if [[ $label == backup ]]; then
 	prune "$folder" "pre-upgrade" "$upgrade_keep"
 	prune "$folder" "pre-restore" "$upgrade_keep"
 fi
 
-size="$(gzip -dc "$final" | wc -c | tr -d ' ')"
 echo "backup: $final ($size bytes of SQL)"
 
 if [[ -n $dest ]]; then
@@ -129,6 +136,6 @@ if [[ -n $dest ]]; then
 		echo "backup: the backup was made, but copying it to $dest failed" >&2
 		exit 1
 	fi
-	prune "$dest" "$label" "$keep"
+	prune "$dest" "$label" "$keep" "$final_name"
 	echo "backup: copied to $dest"
 fi
