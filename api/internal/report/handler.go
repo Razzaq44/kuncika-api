@@ -29,79 +29,63 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup) {
 
 func (h *Handler) summary(c *gin.Context) {
 	var query RangeQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.Summary(c.Request.Context(), query)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) revenue(c *gin.Context) {
 	var query RevenueQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.Revenue(c.Request.Context(), query)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) topCars(c *gin.Context) {
 	var query TopCarsQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.TopCars(c.Request.Context(), query)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) rentalType(c *gin.Context) {
 	var query RangeQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.RentalTypes(c.Request.Context(), query)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) utilization(c *gin.Context) {
 	var query RangeQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.Utilization(c.Request.Context(), query)
-	respond(c, result, err)
-}
-
-func bindQuery(c *gin.Context, target any) bool {
-	if err := c.ShouldBindQuery(target); err != nil {
-		platform.Fail(c, platform.BindError(err))
-		return false
-	}
-	return true
-}
-
-func respond(c *gin.Context, data any, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	platform.OK(c, http.StatusOK, data)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) salesDetails(c *gin.Context) {
 	var query RangeQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.SalesDetails(c.Request.Context(), query)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) operations(c *gin.Context) {
 	var query RangeQuery
-	if !bindQuery(c, &query) {
+	if !platform.BindQuery(c, &query) {
 		return
 	}
 	result, err := h.service.Operations(c.Request.Context(), query)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }

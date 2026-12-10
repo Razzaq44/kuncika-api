@@ -37,7 +37,7 @@ func (h *Handler) RegisterRoutes(authed *gin.RouterGroup, writeLimit gin.Handler
 
 func (h *Handler) mine(c *gin.Context) {
 	result, err := h.service.Mine(c.Request.Context(), platform.CurrentUser(c).ID)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) saveDetails(c *gin.Context) {
@@ -47,7 +47,7 @@ func (h *Handler) saveDetails(c *gin.Context) {
 		return
 	}
 	result, err := h.service.SaveDetails(c.Request.Context(), platform.CurrentUser(c).ID, input)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) upload(c *gin.Context) {
@@ -76,7 +76,7 @@ func (h *Handler) upload(c *gin.Context) {
 		return
 	}
 	result, err := h.service.UploadDocument(c.Request.Context(), platform.CurrentUser(c).ID, kind, data)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) myDocument(c *gin.Context) {
@@ -90,7 +90,7 @@ func (h *Handler) myDocument(c *gin.Context) {
 
 func (h *Handler) submit(c *gin.Context) {
 	result, err := h.service.Submit(c.Request.Context(), platform.CurrentUser(c).ID)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) list(c *gin.Context) {
@@ -113,7 +113,7 @@ func (h *Handler) detail(c *gin.Context) {
 		return
 	}
 	result, err := h.service.Detail(c.Request.Context(), id)
-	respond(c, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) document(c *gin.Context) {
@@ -140,15 +140,7 @@ func (h *Handler) decide(c *gin.Context) {
 		return
 	}
 	result, err := h.service.Decide(c.Request.Context(), id, platform.CurrentUser(c).ID, input)
-	respond(c, result, err)
-}
-
-func respond(c *gin.Context, result any, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	platform.OK(c, http.StatusOK, result)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func sendImage(c *gin.Context, data []byte, contentType string, err error) {

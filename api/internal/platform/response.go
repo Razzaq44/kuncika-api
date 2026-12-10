@@ -55,6 +55,12 @@ func Fail(c *gin.Context, err error) {
 		log.Printf("internal error [%s]: %v", RequestIDOf(c), err)
 		appErr = ErrInternal
 	}
+	c.Set("error_code", appErr.Code)
+	if err != nil {
+		c.Set("error_message", err.Error())
+	} else {
+		c.Set("error_message", appErr.Message)
+	}
 	c.AbortWithStatusJSON(appErr.Status, gin.H{"error": gin.H{
 		"code":    appErr.Code,
 		"message": appErr.Message,
@@ -97,4 +103,53 @@ func UseTagNames() {
 		}
 		return field.Name
 	})
+}
+
+func Respond(c *gin.Context, status int, data any, err error) {
+	if err != nil {
+		Fail(c, err)
+		return
+	}
+	OK(c, status, data)
+}
+
+func RespondPage(c *gin.Context, data any, page, perPage, total int, err error) {
+	if err != nil {
+		Fail(c, err)
+		return
+	}
+	Page(c, data, page, perPage, total)
+}
+
+func RespondEmpty(c *gin.Context, err error) {
+	if err != nil {
+		Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func BindJSON(c *gin.Context, target any) bool {
+	if err := c.ShouldBindJSON(target); err != nil {
+		Fail(c, BindError(err))
+		return false
+	}
+	return true
+}
+
+func BindQuery(c *gin.Context, target any) bool {
+	if err := c.ShouldBindQuery(target); err != nil {
+		Fail(c, BindError(err))
+		return false
+	}
+	return true
+}
+
+func PathID(c *gin.Context, name string) (string, bool) {
+	id, ok := ParsePublicID(c.Param(name))
+	if !ok {
+		Fail(c, ErrNotFound)
+		return "", false
+	}
+	return id, true
 }
