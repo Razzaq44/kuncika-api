@@ -55,6 +55,12 @@ func Fail(c *gin.Context, err error) {
 		log.Printf("internal error [%s]: %v", RequestIDOf(c), err)
 		appErr = ErrInternal
 	}
+	c.Set("error_code", appErr.Code)
+	if err != nil {
+		c.Set("error_message", err.Error())
+	} else {
+		c.Set("error_message", appErr.Message)
+	}
 	c.AbortWithStatusJSON(appErr.Status, gin.H{"error": gin.H{
 		"code":    appErr.Code,
 		"message": appErr.Message,
