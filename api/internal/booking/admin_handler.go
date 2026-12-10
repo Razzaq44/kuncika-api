@@ -45,7 +45,7 @@ func (h *Handler) adminDetail(c *gin.Context) {
 		return
 	}
 	detail, err := h.service.AdminDetail(c.Request.Context(), id)
-	respondAdmin(c, http.StatusOK, detail, err)
+	platform.Respond(c, http.StatusOK, detail, err)
 }
 
 func (h *Handler) pickup(c *gin.Context) {
@@ -58,7 +58,7 @@ func (h *Handler) pickup(c *gin.Context) {
 		return
 	}
 	updated, err := h.service.Pickup(c.Request.Context(), id, platform.CurrentUser(c).ID, input)
-	respondAdmin(c, http.StatusOK, updated, err)
+	platform.Respond(c, http.StatusOK, updated, err)
 }
 
 func (h *Handler) returnCar(c *gin.Context) {
@@ -71,7 +71,7 @@ func (h *Handler) returnCar(c *gin.Context) {
 		return
 	}
 	result, err := h.service.Return(c.Request.Context(), id, platform.CurrentUser(c).ID, input)
-	respondAdmin(c, http.StatusOK, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) complete(c *gin.Context) {
@@ -80,7 +80,7 @@ func (h *Handler) complete(c *gin.Context) {
 		return
 	}
 	updated, err := h.service.Complete(c.Request.Context(), id, platform.CurrentUser(c).ID)
-	respondAdmin(c, http.StatusOK, updated, err)
+	platform.Respond(c, http.StatusOK, updated, err)
 }
 
 func (h *Handler) adminCancel(c *gin.Context) {
@@ -98,7 +98,7 @@ func (h *Handler) adminCancel(c *gin.Context) {
 		return
 	}
 	result, err := h.service.AdminCancel(c.Request.Context(), id, user.ID, input)
-	respondAdmin(c, http.StatusOK, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func (h *Handler) reassignDriver(c *gin.Context) {
@@ -111,7 +111,7 @@ func (h *Handler) reassignDriver(c *gin.Context) {
 		return
 	}
 	updated, err := h.service.ReassignDriver(c.Request.Context(), id, platform.CurrentUser(c).ID, input)
-	respondAdmin(c, http.StatusOK, updated, err)
+	platform.Respond(c, http.StatusOK, updated, err)
 }
 
 func (h *Handler) recordRefund(c *gin.Context) {
@@ -124,7 +124,7 @@ func (h *Handler) recordRefund(c *gin.Context) {
 		return
 	}
 	result, err := h.service.RecordRefund(c.Request.Context(), id, platform.CurrentUser(c).ID, input)
-	respondAdmin(c, http.StatusOK, result, err)
+	platform.Respond(c, http.StatusOK, result, err)
 }
 
 func bindBody(c *gin.Context, target any) bool {
@@ -133,14 +133,6 @@ func bindBody(c *gin.Context, target any) bool {
 		return false
 	}
 	return true
-}
-
-func respondAdmin(c *gin.Context, status int, data any, err error) {
-	if err != nil {
-		platform.Fail(c, err)
-		return
-	}
-	platform.OK(c, status, data)
 }
 
 func (h *Handler) putPickupNote(c *gin.Context) {
@@ -173,7 +165,7 @@ func (h *Handler) putPickupNote(c *gin.Context) {
 		return
 	}
 	detail, err := h.service.AdminDetail(c.Request.Context(), id)
-	respondAdmin(c, http.StatusOK, detail, err)
+	platform.Respond(c, http.StatusOK, detail, err)
 }
 
 func (h *Handler) getPickupNote(c *gin.Context) {
